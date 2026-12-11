@@ -5,8 +5,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](https://www.python.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(stdlib)-brightgreen.svg)](#quick-start)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Organoid%20Lab-purple.svg)](https://openfindings.github.io/neuroLang/)
 
-> **Interactive Browser Sandbox**: Enable GitHub Pages on `/docs` to run the live organoid + `.nlang` simulator directly at `docs/index.html`.
+> **[Try the Live Interactive Organoid Lab in your browser →](https://openfindings.github.io/neuroLang/)**  
+> Watch 100 spiking neurons & 16-ch LFP waveforms in real time, inject hallucination shocks (`ERN`) or dopamine (`R-STDP`), and hot-edit `.nlang` rules—zero install required.
 
 ---
 
@@ -39,8 +41,8 @@ Inspired by:
 Zero external dependencies—only Python 3.12+ standard library:
 
 ```bash
-git clone https://github.com/OpenFindings/EEG.git
-cd EEG
+git clone https://github.com/OpenFindings/neuroLang.git
+cd neuroLang
 
 # Check syntax of a NeuroLang program
 python3 -m neurolang check examples/agent_copilot.nlang
@@ -93,12 +95,12 @@ on focused and state(CONVERGED) > 0.48 cooldown 65ms {
 
 ## Roadmap & Contributions Welcome
 
-We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**! Great starting points:
+We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**! Pick a **Good First Issue**:
 
-- [ ] **Meta Universal Brain Model Backend**: Complete `UniversalBrainAdapter` with `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python.
-- [ ] **Local LLM / Agent Bridges**: Built-in `route()` and `emit()` adapters for Ollama, vLLM, and MCP (Model Context Protocol).
-- [ ] **Consumer BCI Streams**: Real-time LSL (Lab Streaming Layer) / OpenBCI / Muse input drivers.
-- [ ] **Language Features**: Sliding-window temporal operators (`avg(rate(cortex), 200ms)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter.
+- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python.
+- [ ] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Build `route()` and `emit()` host bridges for Ollama, vLLM, and MCP (Model Context Protocol).
+- [ ] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Add real-time LSL (Lab Streaming Layer) / OpenBCI / Muse EEG streaming drivers.
+- [ ] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Add sliding-window temporal operators (`avg(rate(cortex), 200ms)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter.
 
 ## License
 
