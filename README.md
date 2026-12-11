@@ -22,7 +22,7 @@ Biological brains are not silicon GPUs—they cannot run dense `fp16` matrix mul
 - **Act inward** on wetware in a closed loop (`stim()` with charge-balanced biphasic pulses, `reward()` via dopamine-gated R-STDP, `modulate()` inhibition/plasticity).
 
 Inspired by:
-- **Meta FAIR Universal Brain Model (Dec 2026)**: unifying heterogeneous neural devices into a shared 3D-coordinate + time-patch token space (`UniversalBrainAdapter` hook included).
+- **Meta FAIR Universal Brain Model**: optional adapter for modality-specific recording preprocessing and token embeddings (no cognitive-state decoder included).
 - **Ex-vivo Organoid Computing (DishBrain / FinalSpark)**: bidirectional Multi-Electrode Array (MEA) read/write loops with Reward-Modulated STDP.
 
 ---
@@ -31,7 +31,7 @@ Inspired by:
 
 1. **Layer 1 — Simulated Organoid Wetware** (`neurolang/wetware/organoid.py`): 3D Izhikevich spiking neural network (80% excitatory RS/IB, 20% inhibitory FS), axonal conduction delays, dopamine-gated R-STDP eligibility traces, metabolic fatigue, and nanojoule biological energy metering.
 2. **Layer 2 — Virtual Multi-Electrode Array (MEA)** (`neurolang/wetware/mea.py`): 3D volume-conduction LFP & multi-unit spike readout plus charge-balanced biphasic electrical stimulation write-back.
-3. **Layer 3 — Spatiotemporal Neural Encoder** (`neurolang/encoder/spatiotemporal.py`): converts `(coords_3d, time_window)` patches into neural tokens and decodes interpretable Neuro-Primitives, with a pluggable `UniversalBrainAdapter` for `facebookresearch/universal-brain`.
+3. **Layer 3 — Spatiotemporal Neural Encoder** (`neurolang/encoder/spatiotemporal.py`): converts simulated MEA windows into neural tokens and Neuro-Primitives, with an optional `UniversalBrainAdapter` that returns Meta Universal Brain recording embeddings.
 4. **Layer 4 — NeuroLang (`.nlang`) Compiler & Closed-Loop VM** (`neurolang/dsl/`, `neurolang/runtime/vm.py`): lexer, recursive-descent parser, AST, and reactive VM.
 
 ---
@@ -56,6 +56,23 @@ python3 -m neurolang run examples/organoid_plasticity.nlang --duration 450
 # Run unit tests
 python3 -m unittest discover -s tests -v
 ```
+
+### Optional Universal Brain recording embeddings
+
+The adapter can process recordings supported by MNE for EEG, MEG, iEEG, and fNIRS. fMRI inputs must be CIFTI files in fs_LR space. Install the upstream package and its optional dependencies separately (Python 3.12+):
+
+```bash
+pip install universal-brain
+python -m examples.universal_brain_mne --checkpoint tiny
+```
+
+With no `--recording`, the example downloads one 1.3 MB EEGBCI EDF recording, attaches MNE's `colin27_1005` montage, and writes a temporary FIF file for the processor. Pass `--recording` to use another MNE-compatible file.
+
+`UniversalBrainAdapter.encode(recording, starts=[...], duration=...)` returns the model's token tensor. Its processor applies the checkpoint's modality-specific signal preprocessing and spatial metadata conventions; the adapter does not force all devices into one coordinate frame. The default inference device is CPU. The model embeddings are not decoded as `ATTENTION`, `ERN`, `LOAD`, or `CONVERGED`, and should not be interpreted as cognitive-state measurements.
+
+Real CPU inference was verified on macOS arm64 with Python 3.14.7, `universal-brain==0.1.1`, `torch==2.15.0`, `mne==1.13.2`, and `neuraltrain`, `neuralbench`, `neuralset`, and `neuralfetch` all at `0.5.0`.
+
+**Checkpoint license:** Universal Brain code is MIT, but its Tiny and Base weights are licensed CC BY-NC 4.0 (non-commercial use). Review the [model card](https://huggingface.co/facebook/universal-brain-tiny) and [license](https://creativecommons.org/licenses/by-nc/4.0/) before use or redistribution.
 
 ---
 

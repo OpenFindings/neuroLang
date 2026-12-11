@@ -12,3 +12,13 @@ build/
 .DS_Store
 .vscode/
 .idea/
+
+# Downloaded model checkpoints, recordings, and local dataset caches
+.cache/
+hf-cache/
+mne_data/
+*.safetensors
+*.edf
+*.fif
+*.dtseries.nii
+*.snirf

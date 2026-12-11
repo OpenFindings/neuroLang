@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import Mock, patch
 
 from neurolang.dsl.lexer import LexerError, tokenize
 from neurolang.dsl.parser import ParseError, parse_source
@@ -60,6 +63,162 @@ class TestSpatiotemporalEncoder(unittest.TestCase):
         adapter = UniversalBrainAdapter()
         state = adapter.encode(frames, mea.regions, dt_ms=1.0)
         self.assertEqual(len(state.tokens), 8)
+
+    def test_universal_brain_recording_embeddings(self) -> None:
+        processed_inputs = {"signals": object()}
+        token_embeddings = object()
+        processor = Mock(return_value=processed_inputs)
+        encoder = Mock(return_value=token_embeddings)
+        universal_brain = ModuleType("universal_brain")
+
+        def fake_load_processor(
+            model: str,
+            *,
+            device: str,
+            revision: str | None = None,
+        ):
+            return processor
+
+        def fake_load_encoder(
+            model: str,
+            *,
+            device: str,
+            revision: str | None = None,
+            progress: bool = True,
+        ):
+            return encoder
+
+        universal_brain.load_processor = Mock(wraps=fake_load_processor)
+        universal_brain.load_encoder = Mock(wraps=fake_load_encoder)
+        torch = ModuleType("torch")
+        torch.no_grad = nullcontext
+
+        checkpoints = (
+            ("facebook/universal-brain-tiny", {"device": "eeg"}),
+            (
+                "hf://facebook/universal-brain-base@v0.1",
+                {"device": "eeg", "revision": "v0.1"},
+            ),
+        )
+        with patch.dict(
+            "sys.modules",
+            {"universal_brain": universal_brain, "torch": torch},
+        ):
+            for checkpoint, expected_loader_args in checkpoints:
+                with self.subTest(checkpoint=checkpoint):
+                    adapter = UniversalBrainAdapter(
+                        checkpoint=checkpoint,
+                        device_modality="eeg",
+                    )
+                    self.assertFalse(adapter.using_meta_ubm)
+                    tokens = adapter.encode(
+                        Path("sample_raw.fif"),
+                        starts=[0.0, 8.0],
+                        duration=8.0,
+                    )
+                    self.assertIs(tokens, token_embeddings)
+                    self.assertTrue(adapter.using_meta_ubm)
+                    universal_brain.load_processor.assert_called_with(
+                        "tiny" if "tiny" in checkpoint else "base",
+                        **expected_loader_args,
+                    )
+                    universal_brain.load_encoder.assert_called_with(
+                        "tiny" if "tiny" in checkpoint else "base",
+                        **expected_loader_args,
+                    )
+
+        self.assertEqual(universal_brain.load_processor.call_count, 2)
+        self.assertEqual(universal_brain.load_encoder.call_count, 2)
+        self.assertEqual(processor.call_count, 2)
+        self.assertEqual(encoder.call_count, 2)
+        processor.assert_called_with(
+            Path("sample_raw.fif"),
+            starts=[0.0, 8.0],
+            duration=8.0,
+        )
+        encoder.assert_called_with(signals=processed_inputs["signals"])
+
+    def test_universal_brain_recording_passes_each_supported_modality(self) -> None:
+        universal_brain = ModuleType("universal_brain")
+        processor = Mock(return_value={})
+        encoder = Mock(return_value=object())
+
+        def fake_load_processor(
+            model: str,
+            *,
+            device: str,
+            revision: str | None = None,
+        ):
+            return processor
+
+        def fake_load_encoder(
+            model: str,
+            *,
+            device: str,
+            revision: str | None = None,
+            progress: bool = True,
+        ):
+            return encoder
+
+        universal_brain.load_processor = Mock(wraps=fake_load_processor)
+        universal_brain.load_encoder = Mock(wraps=fake_load_encoder)
+        torch = ModuleType("torch")
+        torch.no_grad = nullcontext
+
+        with patch.dict(
+            "sys.modules",
+            {"universal_brain": universal_brain, "torch": torch},
+        ):
+            for modality in ("eeg", "meg", "ieeg", "fmri", "fnirs"):
+                with self.subTest(modality=modality):
+                    adapter = UniversalBrainAdapter(device_modality=modality)
+                    adapter.encode_recording(
+                        "recording.dat",
+                        starts=[0.0],
+                        duration=8.0,
+                    )
+
+        self.assertEqual(
+            [call.kwargs["device"] for call in universal_brain.load_processor.call_args_list],
+            ["eeg", "meg", "ieeg", "fmri", "fnirs"],
+        )
+        self.assertEqual(
+            [call.kwargs["device"] for call in universal_brain.load_encoder.call_args_list],
+            ["eeg", "meg", "ieeg", "fmri", "fnirs"],
+        )
+
+    def test_universal_brain_missing_dependency_is_explicit(self) -> None:
+        adapter = UniversalBrainAdapter()
+        with patch.dict("sys.modules", {"universal_brain": None}):
+            with self.assertRaisesRegex(ImportError, "requires the optional"):
+                adapter.encode_recording("recording.dat", starts=[0.0], duration=8.0)
+        self.assertFalse(adapter.using_meta_ubm)
+
+    def test_universal_brain_checkpoint_load_failure_does_not_fall_back(self) -> None:
+        universal_brain = ModuleType("universal_brain")
+        universal_brain.load_processor = Mock(side_effect=OSError("download failed"))
+        universal_brain.load_encoder = Mock()
+        torch = ModuleType("torch")
+        torch.no_grad = nullcontext
+        fallback = Mock()
+        adapter = UniversalBrainAdapter(fallback=fallback)
+
+        with patch.dict(
+            "sys.modules",
+            {"universal_brain": universal_brain, "torch": torch},
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Could not load Universal Brain"):
+                adapter.encode_recording("recording.dat", starts=[0.0], duration=8.0)
+
+        fallback.encode.assert_not_called()
+        self.assertFalse(adapter.using_meta_ubm)
+
+    def test_universal_brain_recording_window_validation(self) -> None:
+        adapter = UniversalBrainAdapter()
+        with self.assertRaisesRegex(ValueError, "starts must contain"):
+            adapter.encode_recording("recording.dat", starts=[], duration=8.0)
+        with self.assertRaisesRegex(ValueError, "duration must be"):
+            adapter.encode_recording("recording.dat", starts=[0.0], duration=0.0)
 
 
 class TestNeuroLangDSLAndVM(unittest.TestCase):

@@ -13,7 +13,8 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, Dict, List, Protocol, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Deque, Dict, List, Protocol, Sequence, Tuple, overload
 
 from neurolang.wetware.mea import MEAFrame
 
@@ -288,13 +289,18 @@ class SpatiotemporalNeuralEncoder:
 
 
 class UniversalBrainAdapter:
-    """Optional bridge to Meta's `facebookresearch/universal-brain` (Dec 2026).
+    """Optional adapter for Meta Universal Brain recording embeddings.
 
-    When `universal_brain` (PyPI: `pip install universal-brain`) and PyTorch are
-    installed, this adapter maps MEA/iEEG windows + 3D coordinates directly into
-    Meta's Universal Brain Model encoder (`facebook/universal-brain-tiny` or `base`)
-    while falling back gracefully to `SpatiotemporalNeuralEncoder` when offline.
+    Recording inputs are processed by Universal Brain's modality-specific
+    processor. Its returned token tensor is not decoded into Neuro-Primitives.
+    The legacy MEA-frame interface continues to use the simulated encoder.
     """
+
+    _DEVICES = {"eeg", "meg", "ieeg", "fmri", "fnirs"}
+    _CHECKPOINTS = {
+        "facebook/universal-brain-tiny",
+        "facebook/universal-brain-base",
+    }
 
     def __init__(
         self,
@@ -302,29 +308,143 @@ class UniversalBrainAdapter:
         device_modality: str = "ieeg",
         fallback: SpatiotemporalNeuralEncoder | None = None,
     ) -> None:
-        self.checkpoint = checkpoint
+        checkpoint_reference = checkpoint.removeprefix("hf://")
+        checkpoint_name, separator, revision = checkpoint_reference.partition("@")
+        if checkpoint_name in {"tiny", "base"}:
+            checkpoint_name = f"facebook/universal-brain-{checkpoint_name}"
+        if checkpoint_name not in self._CHECKPOINTS:
+            raise ValueError(
+                "checkpoint must identify facebook/universal-brain-tiny or "
+                "facebook/universal-brain-base"
+            )
+        if separator and not revision:
+            raise ValueError("checkpoint revision must not be empty")
+        if device_modality not in self._DEVICES:
+            raise ValueError(
+                "device_modality must be one of eeg, meg, ieeg, fmri, or fnirs"
+            )
+
+        self.checkpoint = f"hf://{checkpoint_name}"
+        if revision:
+            self.checkpoint = f"{self.checkpoint}@{revision}"
+        self._model_size = checkpoint_name.rsplit("-", maxsplit=1)[-1]
+        self._revision = revision or None
         self.device_modality = device_modality
         self.fallback = fallback or SpatiotemporalNeuralEncoder()
-        self._ubm_model = None
+        self._processor: Any = None
+        self._encoder: Any = None
+        self._torch: Any = None
         self.using_meta_ubm = False
 
+    def _load_model(self) -> None:
+        if self._processor is not None and self._encoder is not None:
+            return
+
         try:
-            import universal_brain  # type: ignore[import-not-found]
+            from universal_brain import load_encoder, load_processor
+        except ImportError as exc:
+            raise ImportError(
+                "Universal Brain support requires the optional "
+                "'universal-brain' package and its dependencies. Install it "
+                "from https://github.com/facebookresearch/universal-brain."
+            ) from exc
 
-            self._ubm_model = universal_brain.load_model(checkpoint)
-            self.using_meta_ubm = True
-        except ImportError:
-            self.using_meta_ubm = False
+        try:
+            import torch
+        except ImportError as exc:
+            raise ImportError(
+                "Universal Brain inference requires PyTorch; install the "
+                "optional Universal Brain dependencies."
+            ) from exc
 
+        try:
+            load_args = {"device": self.device_modality}
+            if self._revision is not None:
+                load_args["revision"] = self._revision
+            processor = load_processor(self._model_size, **load_args)
+            encoder = load_encoder(self._model_size, **load_args)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Could not load Universal Brain checkpoint {self.checkpoint!r} "
+                f"for modality {self.device_modality!r}."
+            ) from exc
+
+        self._processor = processor
+        self._encoder = encoder
+        self._torch = torch
+        self.using_meta_ubm = True
+
+    def encode_recording(
+        self,
+        recording: str | Path,
+        *,
+        starts: Sequence[float],
+        duration: float,
+    ) -> Any:
+        """Return Universal Brain token embeddings for windows in an MNE recording.
+
+        Universal Brain's processor handles modality-specific signal
+        preprocessing and spatial metadata. fMRI inputs must be CIFTI files in
+        fs_LR space. Model and processor errors are raised; this method never
+        substitutes simulated measurements.
+        """
+        if len(starts) == 0 or any(
+            not math.isfinite(start) or start < 0 for start in starts
+        ):
+            raise ValueError("starts must contain non-negative finite seconds")
+        if not math.isfinite(duration) or duration <= 0:
+            raise ValueError("duration must be a positive finite number of seconds")
+
+        self._load_model()
+        inputs = self._processor(recording, starts=list(starts), duration=duration)
+        with self._torch.no_grad():
+            return self._encoder(**inputs)
+
+    @overload
     def encode(
         self,
         window_frames: Sequence[MEAFrame],
         regions: Dict[str, List[int]],
         dt_ms: float,
     ) -> NeuralState:
-        # Always compute interpretable neuro-primitives; augment tokens if Meta UBM is loaded
-        state = self.fallback.encode(window_frames, regions, dt_ms)
-        if self.using_meta_ubm and self._ubm_model is not None:
-            # Hook point for real Meta Universal Brain Model inference on (channels, time) + 3D coords
-            pass
-        return state
+        ...
+
+    @overload
+    def encode(
+        self,
+        window_frames: str | Path,
+        regions: None = None,
+        dt_ms: None = None,
+        *,
+        starts: Sequence[float],
+        duration: float,
+    ) -> Any:
+        ...
+
+    def encode(
+        self,
+        window_frames: Sequence[MEAFrame] | str | Path,
+        regions: Dict[str, List[int]] | None = None,
+        dt_ms: float | None = None,
+        *,
+        starts: Sequence[float] | None = None,
+        duration: float | None = None,
+    ) -> Any:
+        if isinstance(window_frames, (str, Path)):
+            if regions is not None or dt_ms is not None:
+                raise TypeError("regions and dt_ms are only valid for MEA-frame input")
+            if starts is None or duration is None:
+                raise TypeError(
+                    "recording input requires starts and duration in seconds"
+                )
+            return self.encode_recording(
+                window_frames,
+                starts=starts,
+                duration=duration,
+            )
+
+        if starts is not None or duration is not None:
+            raise TypeError("starts and duration are only valid for recording input")
+        if regions is None or dt_ms is None:
+            raise TypeError("MEA-frame input requires regions and dt_ms")
+        return self.fallback.encode(window_frames, regions, dt_ms)
