@@ -15,6 +15,9 @@ from neurolang.dsl.ast_nodes import (
     Identifier,
     IfStmt,
     InjectSchedule,
+    ModeDecl,
+    ModeStateDecl,
+    ModeTransition,
     NumberLiteral,
     Program,
     RegionDecl,
@@ -75,6 +78,17 @@ class Parser:
             raise ParseError(f"{detail}, got {tok.kind} ({tok.value!r}) at line {tok.line}, col {tok.col}")
         return self.advance()
 
+    # Token kinds usable where a bare name is expected. `mode`/`state`/
+    # `initial` are keywords since issue #4, but remain legal as e.g. the
+    # `mode="fast"` keyword argument in existing programs.
+    _NAME_KINDS = ("IDENT", "MODE", "STATE", "INITIAL")
+
+    def _expect_name(self, msg: str = "Expected a name") -> str:
+        tok = self.peek()
+        if tok.kind not in self._NAME_KINDS:
+            raise ParseError(f"{msg}, got {tok.kind} ({tok.value!r}) at line {tok.line}, col {tok.col}")
+        return self.advance().value
+
     def parse(self) -> Program:
         prog = Program()
         while self.peek().kind != "EOF":
@@ -89,6 +103,8 @@ class Parser:
                 prog.handlers.append(self._parse_handler())
             elif kind == "INJECT":
                 prog.injections.append(self._parse_inject())
+            elif kind == "MODE":
+                prog.modes.append(self._parse_mode())
             else:
                 tok = self.peek()
                 raise ParseError(
@@ -102,7 +118,7 @@ class Parser:
         self.expect("LBRACE")
         settings: Dict[str, Any] = {}
         while self.peek().kind != "RBRACE":
-            key = self.expect("IDENT", "Expected chip parameter name").value
+            key = self._expect_name("Expected chip parameter name")
             self.expect("COLON")
             val_tok = self.peek()
             if val_tok.kind == "NUMBER":
@@ -168,6 +184,78 @@ class Parser:
         body = self._parse_block()
         return InjectSchedule(at_ms=at_ms, body=body, line=start.line)
 
+    def _parse_mode(self) -> ModeDecl:
+        start = self.expect("MODE")
+        name = self._expect_name("Expected mode name")
+        self.expect("LBRACE")
+        initial: Optional[str] = None
+        states: List[ModeStateDecl] = []
+        while self.peek().kind != "RBRACE":
+            if self.match("INITIAL"):
+                if initial is not None:
+                    tok = self.peek()
+                    raise ParseError(
+                        f"Duplicate 'initial' in mode '{name}' at line {tok.line}, col {tok.col}"
+                    )
+                initial = self._expect_name("Expected initial state name")
+                self.expect("SEMI", "Expected ';' after initial state")
+            elif self.peek().kind == "STATE":
+                states.append(self._parse_mode_state())
+            else:
+                tok = self.peek()
+                raise ParseError(
+                    f"Expected 'initial' or 'state' in mode '{name}', got {tok.value!r} "
+                    f"at line {tok.line}, col {tok.col}"
+                )
+        self.expect("RBRACE")
+        if not states:
+            raise ParseError(f"mode '{name}' declares no states (line {start.line})")
+        names = [s.name for s in states]
+        if len(set(names)) != len(names):
+            dupes = sorted({n for n in names if names.count(n) > 1})
+            raise ParseError(f"mode '{name}' declares duplicate state(s): {', '.join(dupes)}")
+        if initial is None:
+            initial = states[0].name
+        elif initial not in names:
+            raise ParseError(f"mode '{name}' initial state '{initial}' is not a declared state")
+        for st in states:
+            for tr in st.transitions:
+                if tr.target not in names:
+                    raise ParseError(
+                        f"mode '{name}' state '{st.name}' transitions to undeclared "
+                        f"state '{tr.target}' (line {tr.line})"
+                    )
+        return ModeDecl(name=name, initial=initial, states=states, line=start.line)
+
+    def _parse_mode_state(self) -> ModeStateDecl:
+        start = self.expect("STATE")
+        name = self._expect_name("Expected state name")
+        transitions: List[ModeTransition] = []
+        body: List[Stmt] = []
+        if self.match("SEMI"):
+            return ModeStateDecl(name=name, transitions=transitions, body=body, line=start.line)
+        self.expect("LBRACE")
+        while self.peek().kind != "RBRACE":
+            if self.peek().kind == "ON":
+                transitions.append(self._parse_mode_transition())
+            else:
+                body.append(self._parse_stmt())
+        self.expect("RBRACE")
+        return ModeStateDecl(name=name, transitions=transitions, body=body, line=start.line)
+
+    def _parse_mode_transition(self) -> ModeTransition:
+        start = self.expect("ON")
+        condition = self._parse_expr()
+        self.expect("ARROW", "Expected '->' after mode transition condition")
+        target = self._expect_name("Expected transition target state")
+        body: List[Stmt] = []
+        if self.peek().kind == "LBRACE":
+            body = self._parse_block()
+            self.match("SEMI")
+        else:
+            self.expect("SEMI", "Expected ';' or '{' after transition target")
+        return ModeTransition(condition=condition, target=target, body=body, line=start.line)
+
     def _parse_block(self) -> List[Stmt]:
         self.expect("LBRACE")
         stmts: List[Stmt] = []
@@ -196,8 +284,9 @@ class Parser:
         args: List[Expr] = []
         kwargs: Dict[str, Expr] = {}
         while self.peek().kind != "RPAREN":
-            # Lookahead for keyword argument: IDENT '=' expr
-            if self.peek().kind == "IDENT" and self.peek(1).kind == "ASSIGN":
+            # Lookahead for keyword argument: IDENT '=' expr (keyword-valued
+            # names such as `mode="fast"` stay legal since issue #4).
+            if self.peek().kind in self._NAME_KINDS and self.peek(1).kind == "ASSIGN":
                 k = self.advance().value
                 self.advance()  # consume '='
                 kwargs[k] = self._parse_expr()
@@ -274,6 +363,23 @@ class Parser:
         if tok.kind == "FALSE":
             self.advance()
             return BoolLiteral(False)
+        if tok.kind == "STATE":
+            # `state` is a keyword (mode blocks) but also the semantic
+            # primitive call: state(ERN), state(ATTENTION), ...
+            self.advance()
+            if self.peek().kind != "LPAREN":
+                raise ParseError(
+                    f"Expected '(' after 'state' at line {tok.line}, col {tok.col}"
+                )
+            args, kwargs = self._parse_call_args()
+            return CallExpr(callee="state", args=args, kwargs=kwargs)
+        if tok.kind == "MODE":
+            # mode(name) -> current state name of that finite-state machine.
+            self.advance()
+            self.expect("LPAREN", "Expected '(' after 'mode'")
+            mode_name = self._expect_name("Expected mode name in mode(...)")
+            self.expect("RPAREN", "Expected ')' after mode name")
+            return CallExpr(callee="mode", args=[Identifier(mode_name)], kwargs={})
         if tok.kind == "IDENT":
             ident = self.advance().value
             if self.peek().kind == "LPAREN":

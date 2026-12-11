@@ -33,6 +33,11 @@ KEYWORDS = {
     "not",
     "true",
     "false",
+    # Finite-state machine blocks (issue #4). `state` doubles as the
+    # `state(ERN)` primitive call; the parser accepts STATE in both roles.
+    "mode",
+    "initial",
+    "state",
 }
 
 TWO_CHAR_OPS = {
@@ -41,6 +46,7 @@ TWO_CHAR_OPS = {
     "!=": "NEQ",
     "<=": "LTE",
     ">=": "GTE",
+    "->": "ARROW",
 }
 
 SINGLE_CHAR_TOKENS = {

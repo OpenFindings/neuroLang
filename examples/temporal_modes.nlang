@@ -1,0 +1,61 @@
+// NeuroLang Example 3: Temporal Aggregation + Declarative Finite-State Machine
+//
+//   - avg(rate(cortex), 200ms): sliding-window mean cortical firing rate
+//   - rising_edge(state(ERN) > 0.6): fire once per threshold crossing
+//   - mode workflow { ... }: multi-stage BCI session state machine; the
+//     current state is readable in expressions via mode(workflow).
+
+chip temporal_copilot_v1 {
+    neurons: 120;
+    mea_channels: 16;
+    dt: 1.0ms;
+    window: 40ms;
+    plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+signal calm_cortex = avg(rate(cortex), 200ms) < 30Hz;
+signal ern_edge    = rising_edge(state(ERN) > 0.6);
+signal calm_edge   = falling_edge(state(ERN) > 0.6);
+
+inject at 80ms {
+    log("Sensory cue: start workflow");
+    stim(sensory, amp=16.0, duration=12ms, pattern="biphasic");
+}
+
+mode workflow {
+    initial idle;
+
+    state idle {
+        on calm_cortex -> focused {
+            log("workflow: idle -> focused");
+        }
+    }
+
+    state focused {
+        log("workflow: focused");
+        on ern_edge -> error {
+            emit("AGENT_ROLLBACK", ern=state(ERN));
+        }
+        on state(LOAD) > 0.8 -> idle;
+    }
+
+    state error {
+        on calm_edge -> idle {
+            log("workflow: error -> idle");
+        }
+    }
+}
+
+// Reactive handlers can also branch on the FSM's current state.
+on ern_edge cooldown 55ms {
+    emit("ERN_RISING_EDGE", ern=state(ERN), mode_state=mode(workflow));
+    reward(-0.85);
+}
+
+on calm_cortex and mode(workflow) == focused cooldown 65ms {
+    route(target="local_small_llm_4b", confidence=state(CONVERGED), mode="fast");
+}

@@ -1,0 +1,145 @@
+{
+  "name": "NeuroLang",
+  "scopeName": "source.neurolang",
+  "fileTypes": ["nlang"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#temporal-functions" },
+    { "include": "#builtin-functions" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#semantic-primitives" },
+    { "include": "#numbers-with-units" },
+    { "include": "#numbers" },
+    { "include": "#mode-arrow" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.neurolang",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.line.number-sign.neurolang",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.neurolang",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.neurolang",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "temporal-functions": {
+      "patterns": [
+        {
+          "name": "support.function.temporal.neurolang",
+          "match": "\\b(avg|rising_edge|falling_edge)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "builtin-functions": {
+      "patterns": [
+        {
+          "name": "support.function.primitive.neurolang",
+          "match": "\\b(state|mode|rate|firing_rate|spike_rate|synchrony|sync|coherence|gamma|theta|entropy|dopamine|pred_error|time)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.action.neurolang",
+          "match": "\\b(emit|route|stim|reward|modulate|log)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(chip|region|signal|mode)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.neurolang" },
+            "2": { "name": "entity.name.declaration.neurolang" }
+          }
+        },
+        {
+          "match": "\\b(state)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.neurolang" },
+            "2": { "name": "entity.name.section.neurolang" }
+          }
+        },
+        {
+          "match": "\\b(initial)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.initial.neurolang" },
+            "2": { "name": "constant.language.state.neurolang" }
+          }
+        },
+        {
+          "match": "(->)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.operator.arrow.neurolang" },
+            "2": { "name": "constant.language.state.neurolang" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.neurolang",
+          "match": "\\b(chip|region|signal|on|cooldown|inject|at|if|else|and|or|not|mode|initial|state)\\b"
+        },
+        {
+          "name": "constant.language.boolean.neurolang",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "semantic-primitives": {
+      "patterns": [
+        {
+          "name": "constant.language.semantic.neurolang",
+          "match": "\\b(ATTENTION|ERN|LOAD|CONVERGED|SURPRISE|FATIGUE)\\b"
+        }
+      ]
+    },
+    "numbers-with-units": {
+      "patterns": [
+        {
+          "match": "\\b(\\d+(?:\\.\\d+)?)(ms|s|Hz)\\b",
+          "captures": {
+            "1": { "name": "constant.numeric.neurolang" },
+            "2": { "name": "keyword.other.unit.neurolang" }
+          }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.neurolang",
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "mode-arrow": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.neurolang",
+          "match": "->"
+        }
+      ]
+    }
+  }
+}

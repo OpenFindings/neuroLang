@@ -1,0 +1,43 @@
+{
+  "name": "neurolang",
+  "displayName": "NeuroLang",
+  "description": "Syntax highlighting for NeuroLang (.nlang) brain-signal programs, including temporal operators and mode finite-state machines.",
+  "version": "0.1.0",
+  "publisher": "openfindings",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "neurolang",
+    "nlang",
+    "bci",
+    "eeg",
+    "organoid"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "neurolang",
+        "aliases": [
+          "NeuroLang",
+          "neurolang"
+        ],
+        "extensions": [
+          ".nlang"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "neurolang",
+        "scopeName": "source.neurolang",
+        "path": "./syntaxes/neurolang.tmLanguage.json"
+      }
+    ]
+  }
+}

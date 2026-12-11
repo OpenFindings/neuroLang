@@ -110,6 +110,45 @@ on focused and state(CONVERGED) > 0.48 cooldown 65ms {
 
 ---
 
+## Temporal Operators & `mode` State Machines
+
+Expressions can aggregate over time (`neurolang/dsl/`, `neurolang/runtime/vm.py`):
+
+```neurolang
+signal calm_cortex = avg(rate(cortex), 200ms) < 30Hz;   // sliding-window mean (ms or s; default 100ms)
+signal ern_edge    = rising_edge(state(ERN) > 0.6);     // true once per False->True crossing
+signal ern_cleared = falling_edge(state(ERN) > 0.6);    // true once per True->False crossing
+```
+
+Multi-stage BCI workflows are declarative finite-state machines. Each tick the
+first matching transition wins and runs its block; otherwise the current
+state's body runs. `mode(name)` evaluates to the current state name:
+
+```neurolang
+mode workflow {
+    initial idle;
+    state idle {
+        on calm_cortex -> focused { log("idle -> focused"); }
+    }
+    state focused {
+        on rising_edge(state(ERN) > 0.6) -> error { emit("AGENT_ROLLBACK"); }
+    }
+    state error;
+}
+
+on mode(workflow) == focused cooldown 65ms { route(target="local_small_llm_4b"); }
+```
+
+See [`examples/temporal_modes.nlang`](examples/temporal_modes.nlang).
+
+### VS Code syntax highlighting
+
+A grammar-only extension lives under [`editors/vscode/`](editors/vscode/)
+(`package.json` + `syntaxes/neurolang.tmLanguage.json`): open that folder in
+VS Code and press **F5**, or `vsce package` and install the `.vsix`.
+
+---
+
 ## Roadmap & Contributions Welcome
 
 We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**! Pick a **Good First Issue**:
@@ -117,7 +156,7 @@ We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Ag
 - [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python.
 - [ ] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Build `route()` and `emit()` host bridges for Ollama, vLLM, and MCP (Model Context Protocol).
 - [ ] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Add real-time LSL (Lab Streaming Layer) / OpenBCI / Muse EEG streaming drivers.
-- [ ] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Add sliding-window temporal operators (`avg(rate(cortex), 200ms)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter.
+- [x] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Sliding-window temporal operators (`avg(rate(cortex), 200ms)`, `rising_edge(...)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter (`editors/vscode/`).
 
 ## License
 
