@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroLang · Simulated Brain Organoid Chip Lab</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --fg: #e6edf3;
+      --muted: #8b949e;
+      --primary: #2f81f7;
+      --secondary: #21262d;
+      --success: #3fb950;
+      --warning: #d29922;
+      --error: #f85149;
+      --purple: #a371f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1160px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+    .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .subtitle { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .btn-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    button {
+      font-size: 12px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--secondary); color: var(--fg); cursor: pointer; font-weight: 500;
+    }
+    button:hover { opacity: 0.88; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.err { color: var(--error); }
+    button.warn { color: var(--warning); }
+    button.ok { color: var(--success); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .stats { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+    .stats strong { color: var(--fg); }
+    .stats strong.ok { color: var(--success); }
+    .grid { display: grid; grid-template-columns: 7fr 5fr; gap: 16px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 8px; }
+    .muted { color: var(--muted); }
+    canvas { width: 100%; display: block; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); }
+    .prims { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    @media (max-width: 600px) { .prims { grid-template-columns: repeat(2, 1fr); } }
+    .prim { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 12px; }
+    .bar-bg { width: 100%; height: 7px; background: var(--secondary); border-radius: 4px; margin-top: 6px; overflow: hidden; }
+    .bar-fill { height: 100%; width: 0%; transition: width 0.08s linear; }
+    textarea {
+      width: 100%; height: 220px; padding: 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--fg); font-size: 12px; line-height: 1.5; resize: vertical;
+    }
+    .feed { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; font-size: 12px; }
+    .evt {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+      padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg);
+    }
+    .evt-detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .c-err { color: var(--error); } .c-warn { color: var(--warning); } .c-ok { color: var(--success); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>NeuroLang · Simulated Brain Organoid Chip Lab</h1>
+        <p class="subtitle">Izhikevich Spiking Neurons + 16-Ch Virtual MEA + Universal-Brain-Inspired Spatiotemporal Encoder + Closed-Loop NeuroLang (.nlang) VM</p>
+      </div>
+      <div class="btn-group">
+        <button id="btnToggle" class="primary">Pause</button>
+        <button id="btnReset">Reset Chip</button>
+      </div>
+    </div>
+
+    <div class="card row">
+      <div class="btn-group">
+        <span class="muted" style="font-size:12px;font-weight:500;">MEA Closed-Loop Stimuli:</span>
+        <button id="btnCue">⚡ Clean Prompt Pulse</button>
+        <button id="btnShock" class="err">🚨 Agent Hallucination Shock (ERN)</button>
+        <button id="btnOverload" class="warn">🔥 High-Freq Overload (LOAD)</button>
+        <button id="btnDopamine" class="ok">🧪 Release Dopamine (+1.0 R-STDP)</button>
+      </div>
+      <div class="stats mono">
+        <span>Time: <strong id="statTime">0 ms</strong></span>
+        <span>R-STDP Mean W: <strong id="statWeight">4.200</strong></span>
+        <span>Dopamine: <strong id="statDa">+0.00</strong></span>
+        <span>Power: <strong id="statEnergy" class="ok">0.00 uW</strong></span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="col">
+        <div class="card">
+          <div class="card-head">
+            <strong>Ex-Vivo Organoid Chip &amp; 16-Ch Virtual MEA (Sensory → Cortex → Readout)</strong>
+            <span class="muted mono">100 Neurons · 80% Exc / 20% Inh</span>
+          </div>
+          <canvas id="organoidCanvas" height="230"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong>Live Multi-Channel LFP Waveforms (Sensory / Cortex / Readout)</strong>
+            <span id="statRate" class="muted mono">Firing Rate: 0 Hz</span>
+          </div>
+          <canvas id="lfpCanvas" height="120"></canvas>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong>Decoded Semantic Neuro-Primitives</strong>
+            <span class="muted">Subscribed in real time by NeuroLang rules</span>
+          </div>
+          <div class="prims">
+            <div class="prim">
+              <div class="row"><span class="muted">ATTENTION</span><span id="valAttn" class="mono">0.00</span></div>
+              <div class="bar-bg"><div id="barAttn" class="bar-fill" style="background:var(--primary)"></div></div>
+            </div>
+            <div class="prim">
+              <div class="row"><span class="muted">ERN (Error)</span><span id="valErn" class="mono">0.00</span></div>
+              <div class="bar-bg"><div id="barErn" class="bar-fill" style="background:var(--error)"></div></div>
+            </div>
+            <div class="prim">
+              <div class="row"><span class="muted">LOAD</span><span id="valLoad" class="mono">0.00</span></div>
+              <div class="bar-bg"><div id="barLoad" class="bar-fill" style="background:var(--warning)"></div></div>
+            </div>
+            <div class="prim">
+              <div class="row"><span class="muted">CONVERGED</span><span id="valConv" class="mono">0.00</span></div>
+              <div class="bar-bg"><div id="barConv" class="bar-fill" style="background:var(--success)"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="card">
+          <div class="card-head">
+            <strong class="mono">agent_copilot.nlang</strong>
+            <button id="btnApply" class="primary">Apply Thresholds</button>
+          </div>
+          <textarea id="codeEditor" class="mono" spellcheck="false">chip organoid_copilot_v1 {
+  neurons: 100; mea_channels: 16; plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+// Edit thresholds below and click "Apply Thresholds" to hot-reload:
+on state(ERN) > 0.58 cooldown 70ms {
+  emit("AGENT_ROLLBACK", reason="ern_detected");
+  stim(cortex, amp=8.0, duration=6ms, pattern="biphasic");
+  reward(-0.85);
+}
+
+on state(ATTENTION) > 0.50 and state(CONVERGED) > 0.52 cooldown 90ms {
+  route(target="local_small_llm_4b", mode="fast");
+  reward(+0.90);
+}
+
+on state(LOAD) > 0.72 cooldown 100ms {
+  emit("SIMPLIFY_RESPONSE", action="boost_inhibition");
+  modulate(inhibition=1.35);
+}</textarea>
+          <div id="parseStatus" class="mono c-ok" style="font-size:12px;margin-top:6px;">✓ Loaded 3 closed-loop NeuroLang rules</div>
+        </div>
+
+        <div class="card" style="flex:1;">
+          <div class="card-head">
+            <strong>Closed-Loop Event Bus (Organoid → Local LLM / Agent)</strong>
+            <button id="btnClearLog">Clear</button>
+          </div>
+          <div id="eventFeed" class="feed mono"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    class OrganoidSim {
+      constructor(N = 100) { this.N = N; this.reset(); }
+      reset() {
+        this.t = 0; this.dopamine = 0; this.inhibGain = 1.0; this.totalEnergyNj = 0;
+        this.neurons = []; this.synapses = []; this.pulses = [];
+        this.lfpHist = [[], [], []]; this.emaVec = null; this.winSpikes = [];
+        this.lastFired = { ern: -999, route: -999, load: -999 };
+        this.thresholds = { ern: 0.58, attn: 0.50, conv: 0.52, load: 0.72 };
+        const nExc = Math.floor(this.N * 0.8);
+        for (let i = 0; i < this.N; i++) {
+          const inhib = i >= nExc, r = Math.random(), frac = i / (this.N - 1);
+          const reg = frac < 0.25 ? 0 : (frac < 0.75 ? 1 : 2);
+          const x = reg === 0 ? -0.9 + Math.random() * 0.55 : reg === 1 ? -0.32 + Math.random() * 0.64 : 0.35 + Math.random() * 0.55;
+          const y = (Math.random() - 0.5) * 1.5;
+          this.neurons.push({
+            a: inhib ? 0.02 + 0.08 * r : 0.02, b: inhib ? 0.25 - 0.05 * r : 0.2,
+            c: inhib ? -65 : -65 + 15 * r * r, d: inhib ? 2 : 8 - 6 * r * r,
+            inhib, reg, x, y, v: -65 + (Math.random() - 0.5) * 6, u: -13,
+            fatigue: 0, lastSpike: -1e5, flash: 0, curr: 0,
+          });
+        }
+        for (let i = 0; i < this.N; i++) {
+          for (let j = 0; j < this.N; j++) {
+            if (i === j) continue;
+            const dx = this.neurons[j].x - this.neurons[i].x, dy = this.neurons[j].y - this.neurons[i].y;
+            let p = 0.24 * Math.exp(-Math.hypot(dx, dy) * 1.7);
+            if (dx > 0.15 && !this.neurons[i].inhib) p += 0.07;
+            if (Math.random() < p) {
+              this.synapses.push({
+                pre: i, post: j, inhib: this.neurons[i].inhib, elig: 0,
+                w: this.neurons[i].inhib ? -(4 + Math.random() * 4.5) : (2.2 + Math.random() * 4.0),
+              });
+            }
+          }
+        }
+      }
+      meanExcWeight() {
+        let s = 0, c = 0;
+        for (const syn of this.synapses) if (!syn.inhib) { s += syn.w; c++; }
+        return c ? s / c : 0;
+      }
+      stim(regIdx, amp, durMs, pattern = 'biphasic') { this.pulses.push({ regIdx, amp, rem: durMs, tot: durMs, pattern }); }
+      step() {
+        const ext = new Float32Array(this.N);
+        this.pulses = this.pulses.filter(p => {
+          const el = p.tot - p.rem;
+          let a = p.amp;
+          if (p.pattern === 'biphasic' && el >= p.tot / 2) a = -0.5 * p.amp;
+          if (p.pattern === 'burst' && el % 2 === 1) a = 0;
+          for (let i = 0; i < this.N; i++) if (this.neurons[i].reg === p.regIdx) ext[i] += a;
+          p.rem--; return p.rem > 0;
+        });
+        const spiked = [], regLfp = [0, 0, 0], regCnt = [0, 0, 0];
+        for (let i = 0; i < this.N; i++) {
+          const n = this.neurons[i];
+          const I = n.curr + ext[i] + (n.inhib ? 1.8 : 3.1) + (Math.random() - 0.5) * 4.5 - 4.0 * n.fatigue;
+          n.curr = 0;
+          let fired = false;
+          for (let k = 0; k < 2; k++) {
+            n.v += 0.5 * (0.04 * n.v * n.v + 5 * n.v + 140 - n.u + I);
+            n.u += 0.5 * (n.a * (n.b * n.v - n.u));
+            if (n.v >= 30) { fired = true; n.v = n.c; n.u += n.d; break; }
+          }
+          if (n.v < -100) n.v = -100;
+          if (fired) { spiked.push(i); n.lastSpike = this.t; n.flash = 1.0; n.fatigue = Math.min(1, n.fatigue + 0.055); }
+          else { n.flash *= 0.84; n.fatigue *= 0.992; }
+          regLfp[n.reg] += (n.v + 65) + 0.8 * I; regCnt[n.reg]++;
+        }
+        const spikeSet = new Set(spiked);
+        let synEvents = 0;
+        const lr = 0.07 * this.dopamine;
+        for (const syn of this.synapses) {
+          if (spikeSet.has(syn.pre)) {
+            this.neurons[syn.post].curr += syn.w * (syn.inhib ? this.inhibGain : 1.0);
+            synEvents++;
+            if (!syn.inhib) { const dt = this.t - this.neurons[syn.post].lastSpike; if (dt > 0 && dt < 40) syn.elig -= 0.12 * Math.exp(-dt / 20); }
+          }
+          if (!syn.inhib && spikeSet.has(syn.post)) { const dt = this.t - this.neurons[syn.pre].lastSpike; if (dt > 0 && dt < 40) syn.elig += 0.15 * Math.exp(-dt / 20); }
+          if (!syn.inhib && Math.abs(syn.elig) > 1e-4) {
+            if (Math.abs(lr) > 1e-4) syn.w = Math.max(0.4, Math.min(11.0, syn.w + lr * syn.elig));
+            syn.elig *= 0.96;
+          }
+        }
+        this.dopamine *= 0.994; this.inhibGain = 1.0 + (this.inhibGain - 1.0) * 0.993;
+        this.totalEnergyNj += 0.05 + synEvents * 0.01;
+        for (let r = 0; r < 3; r++) {
+          this.lfpHist[r].push(regLfp[r] / Math.max(1, regCnt[r]));
+          if (this.lfpHist[r].length > 180) this.lfpHist[r].shift();
+        }
+        this.winSpikes.push(spiked.length); if (this.winSpikes.length > 40) this.winSpikes.shift();
+        const rateHz = (this.winSpikes.reduce((a, b) => a + b, 0) / Math.max(1, this.winSpikes.length)) * 1000 / this.N;
+        const lastLfp = [0, 1, 2].map(r => this.lfpHist[r][this.lfpHist[r].length - 1] || 0);
+        const vec = [lastLfp[0] / 25, lastLfp[1] / 25, lastLfp[2] / 25, rateHz / 60];
+        let predErr = 0;
+        if (!this.emaVec) this.emaVec = [...vec];
+        else {
+          let sq = 0;
+          for (let d = 0; d < vec.length; d++) { sq += (vec[d] - this.emaVec[d]) ** 2; this.emaVec[d] = 0.92 * this.emaVec[d] + 0.08 * vec[d]; }
+          predErr = Math.sqrt(sq / vec.length);
+        }
+        const meanFatigue = this.neurons.reduce((a, n) => a + n.fatigue, 0) / this.N;
+        const sig = x => 1 / (1 + Math.exp(-Math.max(-15, Math.min(15, x))));
+        const cSlice = this.lfpHist[1].slice(-30);
+        const cMean = cSlice.reduce((a, b) => a + b, 0) / Math.max(1, cSlice.length);
+        const cVar = cSlice.reduce((a, b) => a + (b - cMean) ** 2, 0) / Math.max(1, cSlice.length);
+        const sync = Math.min(1, Math.sqrt(cVar) / 18);
+        const states = {
+          ATTENTION: sig(2.5 * sync + 0.03 * rateHz - 0.9),
+          ERN: sig(4.8 * (predErr - 0.36) - 0.2),
+          LOAD: sig((rateHz - 38) / 14 + 1.5 * meanFatigue),
+          CONVERGED: sig(2.2 * sync - 3.6 * predErr + 0.2),
+          rateHz,
+        };
+        const events = [];
+        if (this.t >= 40) {
+          if (states.ERN > this.thresholds.ern && this.t - this.lastFired.ern >= 70) {
+            this.lastFired.ern = this.t; this.stim(1, 8, 6, 'biphasic'); this.dopamine = Math.max(-2.5, this.dopamine - 0.85);
+            events.push({ t: this.t, name: 'AGENT_ROLLBACK', kind: 'err', detail: `ern=${states.ERN.toFixed(2)}, reward(-0.85)` });
+          }
+          if (states.ATTENTION > this.thresholds.attn && states.CONVERGED > this.thresholds.conv && this.t - this.lastFired.route >= 90) {
+            this.lastFired.route = this.t; this.dopamine = Math.min(2.5, this.dopamine + 0.9);
+            events.push({ t: this.t, name: 'LLM_ROUTE', kind: 'ok', detail: `target=local_small_llm_4b, conf=${states.CONVERGED.toFixed(2)}` });
+          }
+          if (states.LOAD > this.thresholds.load && this.t - this.lastFired.load >= 100) {
+            this.lastFired.load = this.t; this.inhibGain = Math.min(2.5, 1.35);
+            events.push({ t: this.t, name: 'SIMPLIFY_RESPONSE', kind: 'warn', detail: `load=${states.LOAD.toFixed(2)}, inhibition=1.35` });
+          }
+        }
+        this.t += 1;
+        return { states, events };
+      }
+    }
+
+    const sim = new OrganoidSim(100);
+    let running = true;
+    const orgCanvas = document.getElementById('organoidCanvas'), lfpCanvas = document.getElementById('lfpCanvas');
+    const orgCtx = orgCanvas.getContext('2d'), lfpCtx = lfpCanvas.getContext('2d');
+    const eventFeed = document.getElementById('eventFeed');
+
+    function pushEvent(evt) {
+      const cls = evt.kind === 'err' ? 'c-err' : evt.kind === 'warn' ? 'c-warn' : 'c-ok';
+      const el = document.createElement('div');
+      el.className = 'evt';
+      el.innerHTML = `<strong class="${cls}">${evt.name}</strong><span class="evt-detail">${evt.detail}</span><span class="muted">${evt.t}ms</span>`;
+      eventFeed.prepend(el);
+      while (eventFeed.children.length > 24) eventFeed.removeChild(eventFeed.lastChild);
+    }
+
+    function draw() {
+      const dpr = window.devicePixelRatio || 1;
+      const ow = orgCanvas.clientWidth || 500, oh = 230;
+      if (orgCanvas.width !== Math.round(ow * dpr)) { orgCanvas.width = Math.round(ow * dpr); orgCanvas.height = Math.round(oh * dpr); }
+      orgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      orgCtx.fillStyle = '#0d1117'; orgCtx.fillRect(0, 0, ow, oh);
+      [{ x0: 0, label: 'SENSORY [0..3]' }, { x0: ow * 0.28, label: 'CORTEX [4..11]' }, { x0: ow * 0.72, label: 'READOUT [12..15]' }].forEach((b, i) => {
+        if (i > 0) { orgCtx.strokeStyle = '#30363d'; orgCtx.beginPath(); orgCtx.moveTo(b.x0, 0); orgCtx.lineTo(b.x0, oh); orgCtx.stroke(); }
+        orgCtx.fillStyle = '#8b949e'; orgCtx.font = '12px monospace'; orgCtx.fillText(b.label, b.x0 + 8, 16);
+      });
+      for (let gx = 0; gx < 4; gx++) for (let gy = 0; gy < 4; gy++) {
+        orgCtx.strokeStyle = '#30363d'; orgCtx.strokeRect(ow * (0.12 + 0.76 * gx / 3) - 5, oh * (0.22 + 0.66 * gy / 3) - 5, 10, 10);
+      }
+      orgCtx.lineWidth = 0.6;
+      for (let i = 0; i < sim.synapses.length; i += 3) {
+        const syn = sim.synapses[i], a = sim.neurons[syn.pre], b = sim.neurons[syn.post];
+        if (a.flash < 0.25) continue;
+        orgCtx.strokeStyle = syn.inhib ? '#f85149' : '#2f81f7'; orgCtx.globalAlpha = Math.min(0.65, a.flash * 0.55);
+        orgCtx.beginPath();
+        orgCtx.moveTo(((a.x + 1) / 2) * (ow - 30) + 15, ((a.y + 0.9) / 1.8) * (oh - 40) + 26);
+        orgCtx.lineTo(((b.x + 1) / 2) * (ow - 30) + 15, ((b.y + 0.9) / 1.8) * (oh - 40) + 26);
+        orgCtx.stroke();
+      }
+      orgCtx.globalAlpha = 1;
+      for (const n of sim.neurons) {
+        orgCtx.beginPath();
+        orgCtx.arc(((n.x + 1) / 2) * (ow - 30) + 15, ((n.y + 0.9) / 1.8) * (oh - 40) + 26, 3.2 + n.flash * 4, 0, Math.PI * 2);
+        orgCtx.fillStyle = n.flash > 0.35 ? (n.inhib ? '#f85149' : '#3fb950') : (n.inhib ? '#a371f7' : '#2f81f7');
+        orgCtx.globalAlpha = 0.35 + n.flash * 0.65; orgCtx.fill();
+      }
+      orgCtx.globalAlpha = 1;
+
+      const lw = lfpCanvas.clientWidth || 500, lh = 120;
+      if (lfpCanvas.width !== Math.round(lw * dpr)) { lfpCanvas.width = Math.round(lw * dpr); lfpCanvas.height = Math.round(lh * dpr); }
+      lfpCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lfpCtx.fillStyle = '#0d1117'; lfpCtx.fillRect(0, 0, lw, lh);
+      const colors = ['#2f81f7', '#d29922', '#3fb950'], labels = ['Sensory', 'Cortex', 'Readout'];
+      for (let r = 0; r < 3; r++) {
+        const data = sim.lfpHist[r], baseY = lh * (0.2 + r * 0.3);
+        lfpCtx.strokeStyle = colors[r]; lfpCtx.lineWidth = 1.4; lfpCtx.beginPath();
+        for (let i = 0; i < data.length; i++) {
+          const x = (i / 180) * lw, y = baseY - Math.max(-18, Math.min(18, data[i] * 0.55));
+          if (i === 0) lfpCtx.moveTo(x, y); else lfpCtx.lineTo(x, y);
+        }
+        lfpCtx.stroke(); lfpCtx.fillStyle = colors[r]; lfpCtx.font = '12px monospace'; lfpCtx.fillText(labels[r], 6, baseY - 6);
+      }
+    }
+
+    function tick() {
+      if (running) {
+        let st = null;
+        for (let k = 0; k < 2; k++) { const res = sim.step(); st = res.states; res.events.forEach(pushEvent); }
+        if (st) {
+          document.getElementById('statTime').textContent = `${sim.t} ms`;
+          document.getElementById('statWeight').textContent = sim.meanExcWeight().toFixed(3);
+          document.getElementById('statDa').textContent = (sim.dopamine >= 0 ? '+' : '') + sim.dopamine.toFixed(2);
+          document.getElementById('statEnergy').textContent = `${(sim.totalEnergyNj / Math.max(1, sim.t)).toFixed(2)} uW`;
+          document.getElementById('statRate').textContent = `Firing Rate: ${st.rateHz.toFixed(1)} Hz`;
+          [['valAttn','barAttn',st.ATTENTION],['valErn','barErn',st.ERN],['valLoad','barLoad',st.LOAD],['valConv','barConv',st.CONVERGED]].forEach(([v,b,val]) => {
+            document.getElementById(v).textContent = val.toFixed(2);
+            document.getElementById(b).style.width = `${Math.round(val * 100)}%`;
+          });
+        }
+      }
+      draw(); requestAnimationFrame(tick);
+    }
+
+    document.getElementById('btnToggle').onclick = () => { running = !running; document.getElementById('btnToggle').textContent = running ? 'Pause' : 'Resume'; };
+    document.getElementById('btnReset').onclick = () => { sim.reset(); eventFeed.innerHTML = ''; };
+    document.getElementById('btnCue').onclick = () => { sim.stim(0, 16, 12, 'biphasic'); pushEvent({ t: sim.t, name: 'STIM_SENSORY', kind: 'ok', detail: 'Clean prompt biphasic stim (16uA, 12ms)' }); };
+    document.getElementById('btnShock').onclick = () => { sim.stim(0, 36, 14, 'burst'); sim.stim(1, 28, 10, 'monophasic'); pushEvent({ t: sim.t, name: 'INJECT_SHOCK', kind: 'err', detail: 'Hallucination shock pulse -> induce ERN' }); };
+    document.getElementById('btnOverload').onclick = () => { sim.stim(0, 26, 20, 'monophasic'); sim.stim(1, 24, 20, 'monophasic'); sim.stim(2, 22, 20, 'monophasic'); pushEvent({ t: sim.t, name: 'INJECT_OVERLOAD', kind: 'warn', detail: 'Global high-freq stim -> induce LOAD' }); };
+    document.getElementById('btnDopamine').onclick = () => { sim.dopamine = Math.min(2.5, sim.dopamine + 1.0); pushEvent({ t: sim.t, name: 'DOPAMINE_UNCAGE', kind: 'ok', detail: 'Manual +1.0 dopamine release for R-STDP' }); };
+    document.getElementById('btnClearLog').onclick = () => { eventFeed.innerHTML = ''; };
+    document.getElementById('btnApply').onclick = () => {
+      const code = document.getElementById('codeEditor').value;
+      const ernM = code.match(/state\(ERN\)\s*>\s*([0-9.]+)/), attnM = code.match(/state\(ATTENTION\)\s*>\s*([0-9.]+)/);
+      const convM = code.match(/state\(CONVERGED\)\s*>\s*([0-9.]+)/), loadM = code.match(/state\(LOAD\)\s*>\s*([0-9.]+)/);
+      if (ernM) sim.thresholds.ern = parseFloat(ernM[1]);
+      if (attnM) sim.thresholds.attn = parseFloat(attnM[1]);
+      if (convM) sim.thresholds.conv = parseFloat(convM[1]);
+      if (loadM) sim.thresholds.load = parseFloat(loadM[1]);
+      document.getElementById('parseStatus').textContent = `✓ Hot-reloaded rules: ERN>${sim.thresholds.ern}, ATTN>${sim.thresholds.attn}, CONV>${sim.thresholds.conv}, LOAD>${sim.thresholds.load}`;
+    };
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

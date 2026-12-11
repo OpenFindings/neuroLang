@@ -1,0 +1,36 @@
+// NeuroLang Example 2: Closed-Loop Wetware Training (DishBrain-style R-STDP)
+//
+// Repeatedly stimulates the sensory MEA region and reinforces coherent propagation
+// into the readout electrodes using dopamine-gated Reward-Modulated STDP.
+
+chip dish_reservoir_v1 {
+    neurons: 96;
+    mea_channels: 16;
+    dt: 1.0ms;
+    window: 35ms;
+    plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+signal readout_active = rate(readout) > 15Hz;
+signal strong_sync    = synchrony(readout) > 0.18;
+
+inject at 50ms  { stim(sensory, amp=18.0, duration=10ms, pattern="biphasic"); }
+inject at 140ms { stim(sensory, amp=18.0, duration=10ms, pattern="biphasic"); }
+inject at 230ms { stim(sensory, amp=18.0, duration=10ms, pattern="biphasic"); }
+inject at 320ms { stim(sensory, amp=18.0, duration=10ms, pattern="biphasic"); }
+
+on readout_active and strong_sync cooldown 45ms {
+    emit("RESERVOIR_HIT", rate_hz=rate(readout), sync=synchrony(readout));
+    reward(+1.1);
+    modulate(plasticity=1.6);
+}
+
+on rate(cortex) > 85Hz cooldown 60ms {
+    emit("HOMEOSTATIC_DAMPING", cortex_hz=rate(cortex));
+    modulate(inhibition=1.4);
+    reward(-0.4);
+}

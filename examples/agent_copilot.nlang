@@ -1,0 +1,60 @@
+// NeuroLang Example 1: Organoid Chip as a Semantic Coprocessor for a Local LLM Agent
+//
+// Instead of forcing wetware to perform dense GPU matrix multiplication, the simulated
+// organoid chip acts as an ultra-low-power reactive semantic/state coprocessor:
+//   - ERN (prediction error surge) -> interrupt & rollback the silicon Agent + aversive R-STDP
+//   - High attention + converged readout -> route query to a fast local small LLM + dopamine reward
+//   - Cognitive overload / fatigue -> request simpler explanation + increase GABAergic inhibition
+
+chip organoid_copilot_v1 {
+    neurons: 120;
+    mea_channels: 16;
+    dt: 1.0ms;
+    window: 40ms;
+    plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+// Derived neural predicates built on spatiotemporal neural tokens
+signal focused   = state(ATTENTION) > 0.45 and synchrony(cortex) > 0.12;
+signal err_surge = state(ERN) > 0.55;
+signal overload  = state(LOAD) > 0.70 or state(FATIGUE) > 0.72;
+
+// Simulate external sensory perturbations entering the organoid MEA
+inject at 80ms {
+    log("Sensory cue A: coherent prompt token burst");
+    stim(sensory, amp=16.0, duration=12ms, pattern="biphasic");
+}
+
+inject at 220ms {
+    log("Sensory perturbation: unexpected Agent hallucination shock");
+    stim(sensory, amp=34.0, duration=14ms, pattern="burst");
+    stim(cortex, amp=26.0, duration=10ms, pattern="monophasic");
+}
+
+inject at 360ms {
+    log("Sensory cue B: clean verification prompt");
+    stim(sensory, amp=14.0, duration=10ms, pattern="biphasic");
+}
+
+// 1. Subconscious Error-Related Negativity (ERN) -> Rollback Silicon Agent
+on err_surge cooldown 55ms {
+    emit("AGENT_ROLLBACK", ern=state(ERN), pred_err=pred_error());
+    stim(cortex, amp=8.0, duration=6ms, pattern="biphasic");
+    reward(-0.85);
+}
+
+// 2. Coherent Focus & Attractor Convergence -> Route to Local Small LLM
+on focused and state(CONVERGED) > 0.48 cooldown 65ms {
+    route(target="local_small_llm_4b", confidence=state(CONVERGED), mode="fast");
+    reward(+0.90);
+}
+
+// 3. Overload / Metabolic Fatigue -> Homeostatic Braking & Simplify Output
+on overload cooldown 70ms {
+    emit("SIMPLIFY_RESPONSE", load=state(LOAD), fatigue=state(FATIGUE));
+    modulate(inhibition=1.35);
+}
