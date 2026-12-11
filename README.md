@@ -22,7 +22,7 @@ Biological brains are not silicon GPUs—they cannot run dense `fp16` matrix mul
 - **Act inward** on wetware in a closed loop (`stim()` with charge-balanced biphasic pulses, `reward()` via dopamine-gated R-STDP, `modulate()` inhibition/plasticity).
 
 Inspired by:
-- **Meta FAIR Universal Brain Model**: optional adapter for modality-specific recording preprocessing and token embeddings (no cognitive-state decoder included).
+- **Meta FAIR Universal Brain Model (Dec 2026)**: unifying heterogeneous neural devices into a shared 3D-coordinate + time-patch token space (`UniversalBrainAdapter` hook included).
 - **Ex-vivo Organoid Computing (DishBrain / FinalSpark)**: bidirectional Multi-Electrode Array (MEA) read/write loops with Reward-Modulated STDP.
 
 ---
@@ -31,7 +31,7 @@ Inspired by:
 
 1. **Layer 1 — Simulated Organoid Wetware** (`neurolang/wetware/organoid.py`): 3D Izhikevich spiking neural network (80% excitatory RS/IB, 20% inhibitory FS), axonal conduction delays, dopamine-gated R-STDP eligibility traces, metabolic fatigue, and nanojoule biological energy metering.
 2. **Layer 2 — Virtual Multi-Electrode Array (MEA)** (`neurolang/wetware/mea.py`): 3D volume-conduction LFP & multi-unit spike readout plus charge-balanced biphasic electrical stimulation write-back.
-3. **Layer 3 — Spatiotemporal Neural Encoder** (`neurolang/encoder/spatiotemporal.py`): converts simulated MEA windows into neural tokens and Neuro-Primitives, with an optional `UniversalBrainAdapter` that returns Meta Universal Brain recording embeddings.
+3. **Layer 3 — Spatiotemporal Neural Encoder** (`neurolang/encoder/spatiotemporal.py`): converts `(coords_3d, time_window)` patches into neural tokens and decodes interpretable Neuro-Primitives, with a pluggable `UniversalBrainAdapter` for `facebookresearch/universal-brain`.
 4. **Layer 4 — NeuroLang (`.nlang`) Compiler & Closed-Loop VM** (`neurolang/dsl/`, `neurolang/runtime/vm.py`): lexer, recursive-descent parser, AST, and reactive VM.
 
 ---
