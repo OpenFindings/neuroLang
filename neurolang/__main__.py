@@ -103,7 +103,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"OK: chip={prog.chip.name if prog.chip else 'default'}, "
             f"regions={len(prog.regions)}, signals={len(prog.signals)}, "
-            f"handlers={len(prog.handlers)}, injections={len(prog.injections)}"
+            f"handlers={len(prog.handlers)}, injections={len(prog.injections)}, "
+            f"modes={len(prog.modes)}"
         )
         return 0
 
@@ -125,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
                             for e in trace.events
                         ],
                         "logs": trace.logs,
+                        "mode_states": trace.mode_states,
                         "timeline": trace.timeline,
                     },
                     indent=2,

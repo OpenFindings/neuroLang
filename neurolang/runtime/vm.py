@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from neurolang.dsl.ast_nodes import (
     ActionStmt,
@@ -53,6 +54,8 @@ class ExecutionTrace:
     logs: List[str] = field(default_factory=list)
     # Downsampled time series (every 10ms) for inspection & visualization
     timeline: List[Dict[str, Any]] = field(default_factory=list)
+    # Final state of each declared `mode` finite-state machine
+    mode_states: Dict[str, str] = field(default_factory=dict)
 
 
 class NeuroVM:
@@ -89,6 +92,15 @@ class NeuroVM:
 
         self._handler_last_fired: List[float] = [-1e9] * len(program.handlers)
         self._fired_injections: set[int] = set()
+        # Temporal operators (issue #4): history keyed by call-site node id.
+        # The AST is owned by this VM for its lifetime, so ids stay stable.
+        self._avg_history: Dict[int, Deque[Tuple[float, float]]] = {}
+        self._avg_last: Dict[int, Tuple[float, float]] = {}  # id -> (time_ms, result)
+        self._edge_prev: Dict[int, bool] = {}
+        self._edge_last: Dict[int, Tuple[float, bool]] = {}
+        # Finite-state machines: current state name per declared `mode` block.
+        self._mode_current: Dict[str, str] = {m.name: m.initial for m in program.modes}
+        self._mode_since_ms: Dict[str, float] = {m.name: 0.0 for m in program.modes}
         self.events: List[EmittedEvent] = []
         self.logs: List[str] = []
         self.latest_state: Optional[NeuralState] = None
@@ -167,6 +179,103 @@ class NeuroVM:
             return self._eval_builtin_call(expr, state, signals)
         raise NeuroRuntimeError(f"Unsupported expression node: {type(expr).__name__}")
 
+    # --- Temporal aggregation operators (issue #4) ---
+    #
+    # Each call site keeps its own history, so two textual `avg(...)` calls
+    # accumulate independently. Re-evaluating the same node within one tick
+    # (e.g. a signal referenced by a handler and a mode transition) returns
+    # the cached result for that timestamp instead of double-sampling.
+
+    def _eval_avg(
+        self,
+        call: CallExpr,
+        state: NeuralState,
+        signals: Dict[str, Any],
+    ) -> float:
+        if len(call.args) < 1 or len(call.args) > 2 or (
+            len(call.args) == 2 and "window" in call.kwargs
+        ):
+            raise NeuroRuntimeError("avg(expr, window) requires one expression and an optional window")
+        unknown = set(call.kwargs) - {"window"}
+        if unknown:
+            raise NeuroRuntimeError(f"avg() got unexpected keyword argument(s): {', '.join(sorted(unknown))}")
+        key = id(call)
+        now = state.time_ms
+        if self._avg_last.get(key, (None, 0.0))[0] == now:
+            return self._avg_last[key][1]
+        raw = self._eval_expr(call.args[0], state, signals)
+        try:
+            value = float(raw)  # bool -> 1.0/0.0 is intentional
+        except (TypeError, ValueError) as exc:
+            raise NeuroRuntimeError(f"avg() needs a numeric expression, got {raw!r}") from exc
+        if len(call.args) == 2:
+            window_ms = float(self._eval_expr(call.args[1], state, signals))
+        elif "window" in call.kwargs:
+            window_ms = float(self._eval_expr(call.kwargs["window"], state, signals))
+        else:
+            window_ms = 100.0
+        if not (window_ms > 0):
+            raise NeuroRuntimeError(f"avg() window must be positive, got {window_ms}")
+        history = self._avg_history.setdefault(key, deque())
+        history.append((now, value))
+        cutoff = now - window_ms
+        while history and history[0][0] < cutoff:
+            history.popleft()
+        result = sum(v for _, v in history) / len(history)
+        self._avg_last[key] = (now, result)
+        return result
+
+    def _eval_edge(
+        self,
+        call: CallExpr,
+        state: NeuralState,
+        signals: Dict[str, Any],
+        *,
+        rising: bool,
+    ) -> bool:
+        name = "rising_edge" if rising else "falling_edge"
+        if len(call.args) != 1 or call.kwargs:
+            raise NeuroRuntimeError(f"{name}(expr) requires exactly one boolean expression")
+        key = id(call)
+        now = state.time_ms
+        if self._edge_last.get(key, (None, False))[0] == now:
+            return self._edge_last[key][1]
+        current = bool(self._eval_expr(call.args[0], state, signals))
+        previous = self._edge_prev.get(key, False)
+        result = (current and not previous) if rising else ((not current) and previous)
+        self._edge_prev[key] = current
+        self._edge_last[key] = (now, result)
+        return result
+
+    def mode_state(self, name: str) -> str:
+        """Return the current state name of the declared `mode` machine `name`."""
+        if name not in self._mode_current:
+            known = ", ".join(sorted(self._mode_current)) or "(none declared)"
+            raise NeuroRuntimeError(f"Unknown mode '{name}'; declared modes: {known}")
+        return self._mode_current[name]
+
+    def _advance_modes(self, state: NeuralState, signals: Dict[str, Any]) -> None:
+        """Evaluate one FSM step per mode: first matching transition wins.
+
+        When a transition fires its block runs and the new state's body is
+        deferred to the next tick; otherwise the current state's body runs.
+        """
+        for mode in self.program.modes:
+            current_name = self._mode_current[mode.name]
+            current = mode.state_named(current_name)
+            if current is None:  # parser validates; defensive only
+                raise NeuroRuntimeError(f"mode '{mode.name}' entered undeclared state '{current_name}'")
+            fired = False
+            for transition in current.transitions:
+                if bool(self._eval_expr(transition.condition, state, signals)):
+                    self._mode_current[mode.name] = transition.target
+                    self._mode_since_ms[mode.name] = state.time_ms
+                    self._exec_stmts(transition.body, state, signals)
+                    fired = True
+                    break
+            if not fired:
+                self._exec_stmts(current.body, state, signals)
+
     def _eval_builtin_call(
         self,
         call: CallExpr,
@@ -174,6 +283,12 @@ class NeuroVM:
         signals: Dict[str, Any],
     ) -> Any:
         fn = call.callee
+        if fn == "avg":
+            return self._eval_avg(call, state, signals)
+        if fn == "rising_edge":
+            return self._eval_edge(call, state, signals, rising=True)
+        if fn == "falling_edge":
+            return self._eval_edge(call, state, signals, rising=False)
         args = [self._eval_expr(a, state, signals) for a in call.args]
 
         if fn == "state":
@@ -202,6 +317,10 @@ class NeuroVM:
             return state.time_ms
         if fn == "pred_error":
             return state.prediction_error
+        if fn == "mode":
+            if len(args) != 1 or call.kwargs:
+                raise NeuroRuntimeError("mode(name) requires exactly one mode name")
+            return self.mode_state(str(args[0]))
 
         raise NeuroRuntimeError(f"Unknown NeuroLang primitive function '{fn}()'")
 
@@ -287,6 +406,10 @@ class NeuroVM:
                 self._fired_injections.add(idx)
                 self._exec_stmts(inj.body, state, signals)
 
+        # Advance declarative FSMs every tick (temporal history therefore
+        # starts at t=0, unlike `on` handlers which wait for a full window).
+        self._advance_modes(state, signals)
+
         # Wait until one full sliding window has accumulated before evaluating reactive rules
         if self.organoid.step_idx >= self.encoder.max_frames:
             for idx, handler in enumerate(self.program.handlers):
@@ -316,6 +439,7 @@ class NeuroVM:
                         "sync": {k: round(v, 3) for k, v in state.region_synchrony.items()},
                         "dopamine": round(state.dopamine, 3),
                         "mean_exc_weight": round(self.organoid.mean_excitatory_weight(), 4),
+                        "modes": dict(self._mode_current),
                     }
                 )
 
@@ -330,4 +454,5 @@ class NeuroVM:
             events=list(self.events),
             logs=list(self.logs),
             timeline=timeline,
+            mode_states=dict(self._mode_current),
         )
