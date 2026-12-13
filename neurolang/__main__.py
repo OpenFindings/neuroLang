@@ -85,9 +85,9 @@ def _format_trace(trace: ExecutionTrace) -> str:
 def _add_source_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--source",
-        choices=("organoid", "replay", "lsl", "openbci", "muse", "neuronode"),
+        choices=("organoid", "replay", "keyboard", "lsl", "openbci", "muse", "neuronode"),
         default="organoid",
-        help="Neural signal source: simulated organoid (default), NeuroNode EEG, or BCI driver",
+        help="Neural signal source: simulated organoid (default), keyboard simulator, NeuroNode EEG, or BCI driver",
     )
     p.add_argument(
         "--recording",
@@ -118,10 +118,10 @@ def _add_source_args(p: argparse.ArgumentParser) -> None:
 def _build_signal_source(args: argparse.Namespace, duration_ms: float = 1000.0):
     if args.source == "organoid":
         return None
-    if args.source == "replay":
+    if args.source in ("replay", "keyboard"):
         from neurolang.drivers import RecordingReplayDriver
 
-        if args.recording is not None:
+        if args.source == "replay" and args.recording is not None:
             return RecordingReplayDriver.from_file(args.recording)
         return RecordingReplayDriver.from_synthetic_eeg(
             duration_s=max(1.0, duration_ms / 1000.0),
@@ -268,6 +268,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional directory for Flow Shield automatic Markdown thought checkpoints",
     )
+    chat_p.add_argument(
+        "--keyboard",
+        action="store_true",
+        help="Enable real-time keyboard neural triggers (Space/e=ERN, b=Blink, l=Load, f=Checkpoint) without a headset",
+    )
     chat_p.add_argument("--prompt", type=str, default=None, help="Run a single non-interactive turn and exit")
     chat_p.add_argument(
         "--simulate-blink-at-ms",
@@ -412,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
                 signal_source=sig_src,
                 calibration=cal,
             )
+            use_keyboard = bool(args.keyboard or args.source == "keyboard")
             session = BrainAlignedChatSession(
                 vm,
                 llm_bridge=llm_bridge if router is None else None,
@@ -419,11 +425,16 @@ def main(argv: list[str] | None = None) -> int:
                 fusion_gate=fusion_gate,
                 brain_rag=brain_rag,
                 flow_manager=flow_manager,
+                keyboard_mode=use_keyboard,
                 ern_latency_ms=args.ern_latency_ms,
                 max_branches=args.max_branches,
                 emit_text=lambda s: print(s, end="", flush=True),
             )
             if args.prompt is not None:
+                if use_keyboard:
+                    from neurolang.chat import KEYBOARD_HUD_BANNER
+
+                    print(KEYBOARD_HUD_BANNER, end="", flush=True)
                 print(f"You> {args.prompt}\nAI> ", end="", flush=True)
                 session.ask(
                     args.prompt,

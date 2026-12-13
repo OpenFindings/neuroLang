@@ -23,6 +23,12 @@ from typing import Callable, List, Optional, Tuple
 from neurolang.bridges.base import StreamCancellationToken
 from neurolang.bridges.llm import BaseLLMBridge
 from neurolang.bridges.router import DualModelRouter
+from neurolang.chat.keyboard import (
+    HARDWARE_UPGRADE_TIP,
+    KEYBOARD_HUD_BANNER,
+    KeyboardNeuralListener,
+    key_to_neural_event,
+)
 from neurolang.flow.manager import FlowShieldManager
 from neurolang.rag.brain_rag import BrainRAG, RetrievedMemory
 from neurolang.runtime.vm import EmittedEvent, NeuroVM
@@ -148,6 +154,7 @@ class ChatTurnResult:
     suppressed_false_positives: int = 0
     escalated_to_strong: bool = False
     final_tier: str = "fast"
+    keyboard_triggers_used: int = 0
     branches: List[ReasoningBranch] = field(default_factory=list)
     pruned_phrases: List[str] = field(default_factory=list)
     retrieved_memories: List[RetrievedMemory] = field(default_factory=list)
@@ -320,6 +327,8 @@ class BrainAlignedChatSession:
         fusion_gate: Optional[LogprobERNFusion] = None,
         brain_rag: Optional[BrainRAG] = None,
         flow_manager: Optional[FlowShieldManager] = None,
+        keyboard_mode: bool = False,
+        key_listener: Optional[KeyboardNeuralListener] = None,
         ern_latency_ms: float = 180.0,
         max_branches: int = 3,
         emit_text: Callable[[str], None] = print,
@@ -327,7 +336,15 @@ class BrainAlignedChatSession:
         self.vm = vm
         self.llm_bridge = llm_bridge
         self.router = router
-        self.mock_llm = mock_llm or (MockStreamingLLM() if (llm_bridge is None and router is None) else None)
+        self.keyboard_mode = keyboard_mode or (key_listener is not None)
+        self.key_listener = key_listener
+        if mock_llm is not None:
+            self.mock_llm: Optional[MockStreamingLLM] = mock_llm
+        elif llm_bridge is None and router is None:
+            # Give humans comfortable reaction time (~160ms/token) in interactive keyboard mode
+            self.mock_llm = MockStreamingLLM(token_delay_s=0.16 if self.keyboard_mode else 0.035)
+        else:
+            self.mock_llm = None
         self.fusion_gate = fusion_gate
         self.brain_rag = brain_rag
         self.flow_manager = flow_manager
@@ -340,6 +357,7 @@ class BrainAlignedChatSession:
         self.emit_text = emit_text
         self.timeline = TimestampAlignedTimeline()
         self.active_mode: str = "fast"
+        self._shown_hardware_tip: bool = False
 
     def _stream_once(
         self,
@@ -433,10 +451,17 @@ class BrainAlignedChatSession:
         suppressed_fp = 0
         escalated_to_strong = False
         final_tier = "fast"
+        keyboard_triggers_used = 0
 
         max_tries = self.max_branches if auto_regenerate else 1
         current_prompt = effective_prompt
         current_prefix = ""
+
+        active_listener = (
+            (self.key_listener or KeyboardNeuralListener())
+            if self.keyboard_mode
+            else None
+        )
 
         for branch_idx in range(max_tries):
             self.timeline.reset()
@@ -499,10 +524,20 @@ class BrainAlignedChatSession:
             sim_ern_ms = simulate_ern_at_ms if branch_idx == 0 else None
 
             def _monitor_loop() -> None:
+                nonlocal keyboard_triggers_used
                 blink_fired = False
                 ern_fired = False
                 while not stop_monitor.is_set():
                     now_t = self.timeline.now_ms()
+                    if active_listener is not None:
+                        pressed = active_listener.poll_key()
+                        if pressed is not None:
+                            kb_evt = key_to_neural_event(pressed, now_t)
+                            if kb_evt is not None:
+                                keyboard_triggers_used += 1
+                                _on_neural_event(kb_evt)
+                                if cancel_token.is_cancelled():
+                                    break
                     if sim_blink_ms is not None and not blink_fired and now_t >= sim_blink_ms:
                         blink_fired = True
                         _on_neural_event(
@@ -526,6 +561,8 @@ class BrainAlignedChatSession:
                     self.vm.step()
                     time.sleep(0.005)
 
+            if active_listener is not None:
+                active_listener.__enter__()
             monitor = threading.Thread(target=_monitor_loop, daemon=True)
             monitor.start()
 
@@ -542,6 +579,8 @@ class BrainAlignedChatSession:
             finally:
                 stop_monitor.set()
                 monitor.join(timeout=2.0)
+                if active_listener is not None:
+                    active_listener.__exit__(None, None, None)
                 self.vm.on_event = prev_handler
 
             if tier == "strong":
@@ -630,6 +669,10 @@ class BrainAlignedChatSession:
         if self.flow_manager is not None:
             self.flow_manager.record_thought("assistant", expanded_output or final_output)
 
+        if self.keyboard_mode and keyboard_triggers_used > 0 and not self._shown_hardware_tip:
+            self._shown_hardware_tip = True
+            self.emit_text(HARDWARE_UPGRADE_TIP)
+
         return ChatTurnResult(
             prompt=prompt,
             initial_output=initial_output,
@@ -642,6 +685,7 @@ class BrainAlignedChatSession:
             suppressed_false_positives=suppressed_fp,
             escalated_to_strong=escalated_to_strong,
             final_tier=final_tier,
+            keyboard_triggers_used=keyboard_triggers_used,
             branches=branches,
             pruned_phrases=pruned_phrases,
             retrieved_memories=retrieved,
@@ -664,6 +708,8 @@ class BrainAlignedChatSession:
             f"Flow Shield: {'ON' if self.flow_manager else 'OFF'}\n"
             "  Commands: /status, /checkpoint, /quit\n"
         )
+        if self.keyboard_mode:
+            self.emit_text(KEYBOARD_HUD_BANNER)
         while True:
             try:
                 user_in = input("\nYou> ").strip()

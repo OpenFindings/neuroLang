@@ -31,13 +31,18 @@ Put on **[NeuroNode EEG](https://humannode.dev/#p-eeg)** (streams directly over 
 - **🛡️ Flow Shield & Thought Checkpoints**: Silences distractions when you enter deep focus and auto-saves Markdown reasoning checkpoints when fatigue rises.
 
 ```bash
-# Plug in NeuroNode EEG (via OpenBCI GUI LSL stream or USB dongle) & run locally:
+# No EEG headset yet? Feel millisecond ERN pruning & tree-search with your keyboard right now:
+python3 -m neurolang chat --source keyboard --fusion-gate
+# While AI streams: [Space/e] = ERN Prune | [b] = Blink Artifact | [l] = Auto-Expand | [f] = Checkpoint
+
+# Ready to go hands-free? Plug in NeuroNode EEG (LSL or USB dongle) & run locally:
 pip install pylsl
 python3 -m neurolang calibrate --source neuronode --subject me --output my_brain.json
 python3 -m neurolang chat \
   --program examples/adaptive_reasoning.nlang \
   --source neuronode \
   --calibration my_brain.json \
+  --fusion-gate \
   --kb ./my_notes \
   --checkpoint-dir ./checkpoints \
   --bridge ollama --model llama3.2:3b
