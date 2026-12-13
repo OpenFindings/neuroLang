@@ -3,6 +3,7 @@
 **Turn Your 20W Biological Brain into a Local Superhuman AI Coprocessor**  
 *A Reactive Brain-Signal Programming Language for Live EEG Headsets, Simulated Organoid Chips & Local LLMs*
 
+[![CI](https://github.com/OpenFindings/neuroLang/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenFindings/neuroLang/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](https://www.python.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(stdlib)-brightgreen.svg)](#quick-start)

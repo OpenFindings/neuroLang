@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run zero-dependency unit test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Smoke-test all .nlang example programs
+        run: |
+          for f in examples/*.nlang; do
+            python -m neurolang check "$f"
+          done
+          python -m neurolang run examples/agent_copilot.nlang --duration 200
+          python -m neurolang run examples/adaptive_reasoning.nlang --source replay --duration 200
+          python -m neurolang calibrate --quick --source replay --output /tmp/ci_cal.json
+          python -m neurolang chat --source replay --calibration /tmp/ci_cal.json \
+            --prompt "Explain ERN pruning." --simulate-ern-at-ms 180
+
+      - name: Verify PEP 517 package install & console entrypoint
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install .
+          neurolang check examples/agent_copilot.nlang

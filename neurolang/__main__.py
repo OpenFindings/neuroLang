@@ -199,8 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     chat_p.add_argument(
         "--program",
         type=Path,
-        default=Path(__file__).resolve().parent.parent / "examples" / "agent_copilot.nlang",
-        help="Path to .nlang rule file (default: examples/agent_copilot.nlang)",
+        default=None,
+        help="Path to .nlang rule file (default: built-in agent_copilot rules)",
     )
     chat_p.add_argument("--calibration", type=Path, default=None, help="Optional personal calibration JSON profile")
     chat_p.add_argument(
@@ -274,7 +274,19 @@ def main(argv: list[str] | None = None) -> int:
 
         cal = PersonalCalibration.load(args.calibration) if args.calibration else None
         sig_src = _build_signal_source(args, duration_ms=10000.0)
-        prog_src = args.program.read_text(encoding="utf-8")
+        if args.program is not None:
+            prog_src = args.program.read_text(encoding="utf-8")
+        else:
+            default_example = Path(__file__).resolve().parent.parent / "examples" / "agent_copilot.nlang"
+            if default_example.exists():
+                prog_src = default_example.read_text(encoding="utf-8")
+            else:
+                prog_src = (
+                    "chip default_copilot { neurons: 96; mea_channels: 16; dt: 1.0ms; }\n"
+                    "region sensory [0..3]; region cortex [4..11]; region readout [12..15];\n"
+                    'on state(ERN) > 0.58 cooldown 60ms { emit("AGENT_ROLLBACK", ern=state(ERN)); }\n'
+                    'on state(LOAD) > 0.72 cooldown 80ms { emit("AUTO_EXPAND", load=state(LOAD)); }\n'
+                )
 
         llm_bridge = None
         if args.bridge == "ollama":

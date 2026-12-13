@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neurolang-bci"
+version = "0.1.0"
+description = "A reactive brain-signal programming language (.nlang) for live EEG headsets, simulated organoid chips, and local LLM coprocessors."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+authors = [
+  { name = "OpenFindings" },
+]
+keywords = [
+  "bci",
+  "eeg",
+  "neuroai",
+  "organoid-intelligence",
+  "spiking-neural-networks",
+  "dsl",
+  "programming-language",
+  "ollama",
+  "mcp",
+  "universal-brain-model",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Compilers",
+]
+dependencies = []
+
+[project.optional-dependencies]
+bci = [
+  "pylsl>=1.16",
+  "brainflow>=5.12",
+  "mne>=1.8",
+]
+ubm = [
+  "universal-brain>=0.1.1",
+]
+all = [
+  "pylsl>=1.16",
+  "brainflow>=5.12",
+  "mne>=1.8",
+  "universal-brain>=0.1.1",
+]
+
+[project.scripts]
+neurolang = "neurolang.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/OpenFindings/neuroLang"
+"Live Demo" = "https://openfindings.github.io/neuroLang/"
+"Recommended Hardware (NeuroNode EEG)" = "https://humannode.dev/#p-eeg"
+Issues = "https://github.com/OpenFindings/neuroLang/issues"
+
+[tool.setuptools.packages.find]
+include = ["neurolang*"]
