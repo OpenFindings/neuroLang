@@ -1,14 +1,46 @@
 # NeuroLang (`.nlang`)
 
-**A Reactive Brain-Signal Programming Language for Simulated Organoid Chips & BCI Coprocessors**
+**Turn Your 20W Biological Brain into a Local Superhuman AI Coprocessor**  
+*A Reactive Brain-Signal Programming Language for Live EEG Headsets, Simulated Organoid Chips & Local LLMs*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-green.svg)](https://www.python.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(stdlib)-brightgreen.svg)](#quick-start)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Organoid%20Lab-purple.svg)](https://openfindings.github.io/neuroLang/)
+[![Recommended Hardware](https://img.shields.io/badge/Hardware-NeuroNode%20EEG-ff6b35.svg)](https://humannode.dev/#p-eeg)
 
-> **[Try the Live Interactive Organoid Lab in your browser →](https://openfindings.github.io/neuroLang/)**  
-> Watch 100 spiking neurons & 16-ch LFP waveforms in real time, inject hallucination shocks (`ERN`) or dopamine (`R-STDP`), and hot-edit `.nlang` rules—zero install required.
+<p align="center">
+  <img src="docs/assets/neurolang_demo.gif" alt="NeuroLang Brain-in-the-Loop Local LLM Inference Demo" width="100%" />
+</p>
+
+> **[Try the Live Organoid Lab in your browser →](https://openfindings.github.io/neuroLang/)** *(zero install)*  
+> **[Get Plug-and-Play Hardware: NeuroNode EEG →](https://humannode.dev/#p-eeg)** *(OpenBCI GUI / BrainFlow / LSL ready)*
+
+---
+
+## Upgrade Your Brain Locally with [NeuroNode EEG](https://humannode.dev/#p-eeg)
+
+Stop renting cloud GPUs for everything—pair a **local 4B/8B open-source LLM** with the most power-efficient verifier on Earth: **your own 20W brain**.
+
+Put on **[NeuroNode EEG](https://humannode.dev/#p-eeg)** (streams directly over LSL & BrainFlow), run a 10-minute personal calibration, and unlock 4 local brain-powered inference superpowers:
+
+- **⚡ Subconscious Hallucination Pruning**: Your brain fires an Error-Related Negativity (`ERN`) within **100–250ms** of seeing flawed reasoning—NeuroLang aborts the local LLM mid-sentence, pinpoints the offending token, and explores a clean branch.
+- **📖 Adaptive Working Memory**: Stuck on a hard derivation? Sustained cognitive `LOAD` automatically shifts your local model from `fast` → `cot` → `deep_explain`.
+- **🧠 Brain-to-RAG**: Implicitly pulls relevant snippets from your local notes & codebase right when you need them.
+- **🛡️ Flow Shield & Thought Checkpoints**: Silences distractions when you enter deep focus and auto-saves Markdown reasoning checkpoints when fatigue rises.
+
+```bash
+# Plug in NeuroNode EEG (via OpenBCI GUI LSL stream or USB dongle) & run locally:
+pip install pylsl
+python3 -m neurolang calibrate --source neuronode --subject me --output my_brain.json
+python3 -m neurolang chat \
+  --program examples/adaptive_reasoning.nlang \
+  --source neuronode \
+  --calibration my_brain.json \
+  --kb ./my_notes \
+  --checkpoint-dir ./checkpoints \
+  --bridge ollama --model llama3.2:3b
+```
 
 ---
 

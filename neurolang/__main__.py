@@ -85,9 +85,9 @@ def _format_trace(trace: ExecutionTrace) -> str:
 def _add_source_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--source",
-        choices=("organoid", "replay", "lsl", "openbci", "muse"),
+        choices=("organoid", "replay", "lsl", "openbci", "muse", "neuronode"),
         default="organoid",
-        help="Neural signal source: simulated organoid (default) or BCI/recording driver",
+        help="Neural signal source: simulated organoid (default), NeuroNode EEG, or BCI driver",
     )
     p.add_argument(
         "--recording",
@@ -99,7 +99,7 @@ def _add_source_args(p: argparse.ArgumentParser) -> None:
         "--stream-name",
         type=str,
         default=None,
-        help="Optional LSL stream name filter for --source lsl or --source muse",
+        help="Optional LSL stream name filter for --source lsl, muse, or neuronode",
     )
     p.add_argument(
         "--board",
@@ -111,7 +111,7 @@ def _add_source_args(p: argparse.ArgumentParser) -> None:
         "--serial-port",
         type=str,
         default="",
-        help="Serial port for physical OpenBCI dongle (e.g. /dev/ttyUSB0 or COM3)",
+        help="Serial port for physical OpenBCI / NeuroNode USB dongle (e.g. /dev/ttyUSB0 or COM3)",
     )
 
 
@@ -127,6 +127,15 @@ def _build_signal_source(args: argparse.Namespace, duration_ms: float = 1000.0):
             duration_s=max(1.0, duration_ms / 1000.0),
             seed=getattr(args, "seed", 42),
         )
+    if args.source == "neuronode":
+        if args.serial_port:
+            from neurolang.drivers import OpenBCIDriver
+
+            board = "cyton" if args.board == "synthetic" else args.board
+            return OpenBCIDriver(board=board, serial_port=args.serial_port)
+        from neurolang.drivers import LSLDriver
+
+        return LSLDriver(stream_name=args.stream_name)
     if args.source == "lsl":
         from neurolang.drivers import LSLDriver
 
