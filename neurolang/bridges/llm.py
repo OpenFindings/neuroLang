@@ -44,7 +44,9 @@ class BaseLLMBridge(HostBridge):
         timeout_s: float = 30.0,
         stream: bool = True,
         max_tokens: int = 256,
+        request_logprobs: bool = True,
         on_token: Optional[Callable[[str], None]] = None,
+        on_token_meta: Optional[Callable[[str, Optional[float]], None]] = None,
         on_rollback: Optional[Callable[[EmittedEvent, str], None]] = None,
         on_result: Optional[Callable[[BridgeResult], None]] = None,
     ) -> None:
@@ -56,7 +58,9 @@ class BaseLLMBridge(HostBridge):
         self.timeout_s = timeout_s
         self.stream = stream
         self.max_tokens = max_tokens
+        self.request_logprobs = request_logprobs
         self.on_token = on_token
+        self.on_token_meta = on_token_meta
         self.on_rollback = on_rollback
 
         self.active_style: str = "fast"
@@ -92,13 +96,15 @@ class BaseLLMBridge(HostBridge):
             self._active_chunks = []
         return token
 
-    def _record_chunk(self, chunk: str) -> None:
+    def _record_chunk(self, chunk: str, logprob: Optional[float] = None) -> None:
         if not chunk:
             return
         with self._lock:
             self._active_chunks.append(chunk)
         if self.on_token is not None:
             self.on_token(chunk)
+        if self.on_token_meta is not None:
+            self.on_token_meta(chunk, logprob)
 
     def _end_stream(self, token: StreamCancellationToken) -> None:
         with self._lock:
@@ -223,13 +229,15 @@ class OllamaBridge(BaseLLMBridge):
         cancel_token: StreamCancellationToken,
     ) -> Tuple[str, bool]:
         url = f"{self.base_url}/api/generate"
-        body = {
+        body: Dict[str, Any] = {
             "model": model,
             "prompt": prompt,
             "system": system_prompt,
             "stream": self.stream,
             "options": {"num_predict": self.max_tokens},
         }
+        if self.request_logprobs:
+            body["logprobs"] = True
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
@@ -243,7 +251,7 @@ class OllamaBridge(BaseLLMBridge):
             if not self.stream:
                 data = json.loads(resp.read().decode("utf-8"))
                 text = str(data.get("response", ""))
-                self._record_chunk(text)
+                self._record_chunk(text, _extract_ollama_logprob(data))
                 return text, False
 
             for raw_line in resp:
@@ -257,11 +265,40 @@ class OllamaBridge(BaseLLMBridge):
                 piece = str(payload.get("response", ""))
                 if piece:
                     chunks.append(piece)
-                    self._record_chunk(piece)
+                    self._record_chunk(piece, _extract_ollama_logprob(payload))
                 if payload.get("done"):
                     break
 
         return "".join(chunks), aborted
+
+
+def _extract_ollama_logprob(payload: Dict[str, Any]) -> Optional[float]:
+    lp = payload.get("logprob")
+    if isinstance(lp, (int, float)):
+        return float(lp)
+    lps = payload.get("logprobs")
+    if isinstance(lps, list) and lps:
+        first = lps[0]
+        if isinstance(first, dict) and isinstance(first.get("logprob"), (int, float)):
+            return float(first["logprob"])
+        if isinstance(first, (int, float)):
+            return float(first)
+    return None
+
+
+def _extract_openai_logprob(choice: Dict[str, Any]) -> Optional[float]:
+    lp_obj = choice.get("logprobs")
+    if not isinstance(lp_obj, dict):
+        return None
+    content = lp_obj.get("content")
+    if isinstance(content, list) and content:
+        first = content[0]
+        if isinstance(first, dict) and isinstance(first.get("logprob"), (int, float)):
+            return float(first["logprob"])
+    token_lps = lp_obj.get("token_logprobs")
+    if isinstance(token_lps, list) and token_lps and isinstance(token_lps[0], (int, float)):
+        return float(token_lps[0])
+    return None
 
 
 class OpenAICompatBridge(BaseLLMBridge):
@@ -287,7 +324,7 @@ class OpenAICompatBridge(BaseLLMBridge):
         cancel_token: StreamCancellationToken,
     ) -> Tuple[str, bool]:
         url = f"{self.base_url}/v1/chat/completions"
-        body = {
+        body: Dict[str, Any] = {
             "model": model,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -296,6 +333,8 @@ class OpenAICompatBridge(BaseLLMBridge):
             "max_tokens": self.max_tokens,
             "stream": self.stream,
         }
+        if self.request_logprobs:
+            body["logprobs"] = True
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -314,9 +353,11 @@ class OpenAICompatBridge(BaseLLMBridge):
                 data = json.loads(resp.read().decode("utf-8"))
                 choices = data.get("choices") or []
                 text = ""
+                lp: Optional[float] = None
                 if choices:
                     text = str(choices[0].get("message", {}).get("content", ""))
-                self._record_chunk(text)
+                    lp = _extract_openai_logprob(choices[0])
+                self._record_chunk(text, lp)
                 return text, False
 
             for raw_line in resp:
@@ -337,6 +378,6 @@ class OpenAICompatBridge(BaseLLMBridge):
                 piece = str(delta.get("content", ""))
                 if piece:
                     chunks.append(piece)
-                    self._record_chunk(piece)
+                    self._record_chunk(piece, _extract_openai_logprob(choices[0]))
 
         return "".join(chunks), aborted

@@ -230,26 +230,28 @@ python3 -m neurolang run examples/agent_copilot.nlang --source lsl --bridge olla
 `neurolang` combines four zero-dependency modules so your own brain can actively steer local small LLMs and protect your deep work:
 
 1. **10-Minute Personal Calibration (`neurolang/calibration/`)**: 3-block protocol (Calm Baseline, Mental Math Load, Correct-vs-Wrong ERN Oddball) training personal L2-regularized linear probes (`ATTENTION`, `LOAD`, `ERN`) saved to JSON.
-2. **ERN-Pruned Tree Search & Timestamp-Aligned Chat (`neurolang/chat/`)**: synchronizes every streamed token's display time with the background `NeuroVM` stream. On `AGENT_ROLLBACK`, looks back `180ms` to pinpoint the exact offending token, prunes the branch, remembers all rejected phrases, and explores up to `--max-branches` alternative paths.
+2. **Logprob × ERN Fusion & Tree-Search Chat (`neurolang/chat/`, `neurolang/bridges/router.py`)**: fuses LLM token uncertainty (`1 - exp(logprob)`) with cortical `ERN` (`--fusion-gate`) to **suppress blink/motion false positives** on confident tokens while reliably pruning low-confidence hallucinations (`-180ms` aligned). With `DualModelRouter` (`--strong-bridge`), routine turns run on a fast local **3B/4B** model and automatically escalate to a strong **14B/32B** model only when your brain triggers ERN prunes or sustained high `LOAD`.
 3. **Cognitive-Load Adaptive Working Memory (`examples/adaptive_reasoning.nlang`)**: 3-tier `mode` state machine (`fast` → `cot` → `deep_explain`) that automatically expands complex steps in plain language (`AUTO_EXPAND`) when sustained `LOAD` spikes.
 4. **Brain-to-RAG (`neurolang/rag/`) & Flow Shield (`neurolang/flow/`, `examples/flow_shield.nlang`)**: `BrainRAG` maps neural embeddings into a local Markdown/code vector store (`--kb`), while `FlowShieldManager` triggers Do-Not-Disturb on `FLOW_ENTER` and auto-saves Markdown **Thought Checkpoints** (`--checkpoint-dir`) on fatigue.
 
 ```bash
 # 1. Run personal calibration (add --quick for a ~1s dry-run)
-python3 -m neurolang calibrate --source lsl --subject me --output my_brain.json
+python3 -m neurolang calibrate --source neuronode --subject me --output my_brain.json
 
-# 2. Launch full 4-pillar brain-assisted local chat with Ollama + Brain-RAG + Flow Shield
+# 2. Full local brain-powered inference: Fast 3B <-> Strong 14B escalation + Logprob x ERN fusion
 python3 -m neurolang chat \
   --program examples/adaptive_reasoning.nlang \
-  --source lsl \
+  --source neuronode \
   --calibration my_brain.json \
-  --kb ./my_notes \
-  --checkpoint-dir ./checkpoints \
-  --bridge ollama --model llama3.2:3b
+  --fusion-gate \
+  --bridge ollama --model llama3.2:3b \
+  --strong-bridge ollama --strong-model qwen2.5:14b \
+  --kb ./my_notes --checkpoint-dir ./checkpoints
 
-# Zero-hardware single-turn demo (ERN tree-search pruning + Brain-RAG + Flow Shield)
-python3 -m neurolang chat --source replay --kb examples --checkpoint-dir /tmp/nl_cp \
-  --prompt "Explain ERN pruning." --simulate-ern-at-ms 220
+# Zero-hardware demo: blink @ 50ms is SUPPRESSED, ERN @ 230ms PRUNES '2 + 2 = 5' & escalates to Strong 14B
+python3 -m neurolang chat --source replay --fusion-gate \
+  --prompt "Solve 2 + 2 step by step." \
+  --simulate-blink-at-ms 50 --simulate-ern-at-ms 230
 ```
 
 ---

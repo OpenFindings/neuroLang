@@ -104,7 +104,7 @@ class TestTimestampAlignedChat(unittest.TestCase):
         )
         self.assertTrue(result.aborted)
         self.assertIsNotNone(result.rollback)
-        self.assertIn("[Re-verified", result.final_output)
+        self.assertIn("corrected answer avoids the hallucinated step", result.final_output)
         self.assertNotIn("infinity.", result.initial_output)
 
     def test_cli_chat_single_turn_demo(self) -> None:

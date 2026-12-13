@@ -1,4 +1,4 @@
-"""Host bridges connecting NeuroLang events to Ollama, vLLM/OpenAI-compatible APIs, and MCP."""
+"""Host bridges connecting NeuroLang events to Ollama, vLLM/OpenAI-compatible APIs, MCP, and DualModelRouter."""
 
 from neurolang.bridges.base import (
     BridgeResult,
@@ -8,14 +8,17 @@ from neurolang.bridges.base import (
 )
 from neurolang.bridges.llm import BaseLLMBridge, OllamaBridge, OpenAICompatBridge
 from neurolang.bridges.mcp import MCPBridge
+from neurolang.bridges.router import DualModelRouter, RouterStats
 
 __all__ = [
     "BaseLLMBridge",
     "BridgeResult",
     "CompositeBridge",
+    "DualModelRouter",
     "HostBridge",
     "MCPBridge",
     "OllamaBridge",
     "OpenAICompatBridge",
+    "RouterStats",
     "StreamCancellationToken",
 ]

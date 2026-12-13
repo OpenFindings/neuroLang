@@ -210,7 +210,32 @@ def main(argv: list[str] | None = None) -> int:
         help="Local LLM backend (default: mock streaming LLM)",
     )
     chat_p.add_argument("--bridge-url", type=str, default=None, help="Server URL for ollama/vllm")
-    chat_p.add_argument("--model", type=str, default=None, help="Model name for ollama/vllm")
+    chat_p.add_argument("--model", type=str, default=None, help="Fast local model name for ollama/vllm")
+    chat_p.add_argument(
+        "--strong-bridge",
+        choices=("none", "ollama", "vllm"),
+        default="none",
+        help="Optional strong fallback backend (e.g. local 14B/32B) escalated on ERN prunes or high LOAD",
+    )
+    chat_p.add_argument("--strong-url", type=str, default=None, help="Server URL for strong fallback backend")
+    chat_p.add_argument("--strong-model", type=str, default=None, help="Strong fallback model name (e.g. qwen2.5:14b)")
+    chat_p.add_argument(
+        "--escalate-after-prunes",
+        type=int,
+        default=1,
+        help="Escalate from fast model to strong model after this many ERN prunes (default: 1)",
+    )
+    chat_p.add_argument(
+        "--fusion-gate",
+        action="store_true",
+        help="Enable Logprob x ERN joint fusion gate to suppress blinks on high-confidence tokens",
+    )
+    chat_p.add_argument(
+        "--fusion-threshold",
+        type=float,
+        default=0.42,
+        help="Fusion score threshold for Logprob x ERN pruning (default: 0.42)",
+    )
     chat_p.add_argument("--ern-latency-ms", type=float, default=180.0, help="Visual-to-ERN alignment lag in ms")
     chat_p.add_argument("--max-branches", type=int, default=3, help="Max ERN-pruned tree-search branches per turn")
     chat_p.add_argument(
@@ -226,6 +251,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional directory for Flow Shield automatic Markdown thought checkpoints",
     )
     chat_p.add_argument("--prompt", type=str, default=None, help="Run a single non-interactive turn and exit")
+    chat_p.add_argument(
+        "--simulate-blink-at-ms",
+        type=float,
+        default=None,
+        help="Demo flag: inject a simulated blink artifact (ERN=0.72) at this timestamp (ms) to test fusion suppression",
+    )
     chat_p.add_argument(
         "--simulate-ern-at-ms",
         type=float,
@@ -270,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "chat":
         from neurolang.calibration import PersonalCalibration
-        from neurolang.chat import BrainAlignedChatSession
+        from neurolang.chat import BrainAlignedChatSession, LogprobERNFusion
 
         cal = PersonalCalibration.load(args.calibration) if args.calibration else None
         sig_src = _build_signal_source(args, duration_ms=10000.0)
@@ -304,6 +335,30 @@ def main(argv: list[str] | None = None) -> int:
                 default_model=args.model or "Qwen/Qwen2.5-3B-Instruct",
             )
 
+        router = None
+        if args.strong_bridge != "none":
+            if llm_bridge is None:
+                parser.error("--strong-bridge requires --bridge ollama or --bridge vllm")
+            from neurolang.bridges import DualModelRouter, OllamaBridge, OpenAICompatBridge
+
+            if args.strong_bridge == "ollama":
+                strong_bridge = OllamaBridge(
+                    base_url=args.strong_url or args.bridge_url or "http://localhost:11434",
+                    default_model=args.strong_model or "qwen2.5:14b",
+                )
+            else:
+                strong_bridge = OpenAICompatBridge(
+                    base_url=args.strong_url or args.bridge_url or "http://localhost:8000",
+                    default_model=args.strong_model or "Qwen/Qwen2.5-14B-Instruct",
+                )
+            router = DualModelRouter(
+                llm_bridge,
+                strong_bridge,
+                escalate_after_prunes=args.escalate_after_prunes,
+            )
+
+        fusion_gate = LogprobERNFusion(threshold=args.fusion_threshold) if args.fusion_gate else None
+
         brain_rag = None
         if args.kb is not None:
             from neurolang.rag import BrainRAG, LocalKnowledgeStore
@@ -328,7 +383,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             session = BrainAlignedChatSession(
                 vm,
-                llm_bridge=llm_bridge,
+                llm_bridge=llm_bridge if router is None else None,
+                router=router,
+                fusion_gate=fusion_gate,
                 brain_rag=brain_rag,
                 flow_manager=flow_manager,
                 ern_latency_ms=args.ern_latency_ms,
@@ -340,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                 session.ask(
                     args.prompt,
                     auto_regenerate=True,
+                    simulate_blink_at_ms=args.simulate_blink_at_ms,
                     simulate_ern_at_ms=args.simulate_ern_at_ms,
                 )
                 return 0
