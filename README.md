@@ -149,12 +149,33 @@ VS Code and press **F5**, or `vsce package` and install the `.vsix`.
 
 ---
 
+## AI Agent & Local LLM Bridges (Ollama / vLLM / MCP)
+
+`neurolang/bridges/` provides zero-dependency host bridges that turn `.nlang` `route()` and `emit()` events into real local LLM inference control and MCP tool calls:
+
+- **`OllamaBridge`** (`neurolang/bridges/llm.py`): streams NDJSON from `/api/generate` and supports **mid-stream cancellation** via `StreamCancellationToken` when `AGENT_ROLLBACK` (ERN surge) fires, plus automatic prompt simplification on `SIMPLIFY_RESPONSE`.
+- **`OpenAICompatBridge`** (`neurolang/bridges/llm.py`): SSE streaming bridge for **vLLM**, `llama.cpp` server, LM Studio, or any OpenAI-compatible `/v1/chat/completions` endpoint.
+- **`MCPBridge`** (`neurolang/bridges/mcp.py`): JSON-RPC 2.0 bridge (`stdio` or `http`) emitting `notifications/neurolang/event` or invoking `tools/call` on mapped events.
+
+```bash
+# Self-contained mock demo (shows mid-stream ERN cancellation + MCP JSON-RPC)
+python3 -m examples.llm_agent_bridge
+
+# Drive a real local Ollama server directly from the CLI
+python3 -m neurolang run examples/agent_copilot.nlang --bridge ollama --model llama3.2:3b --duration 300
+
+# Drive a local vLLM / OpenAI-compatible server
+python3 -m neurolang run examples/agent_copilot.nlang --bridge vllm --bridge-url http://localhost:8000 --model Qwen/Qwen2.5-3B-Instruct
+```
+
+---
+
 ## Roadmap & Contributions Welcome
 
 We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**! Pick a **Good First Issue**:
 
-- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python.
-- [ ] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Build `route()` and `emit()` host bridges for Ollama, vLLM, and MCP (Model Context Protocol).
+- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python (Phase 1 recording embeddings merged in PR #5).
+- [x] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Host bridges for Ollama, vLLM/OpenAI-compatible APIs, and MCP (`neurolang/bridges/`, `examples/llm_agent_bridge.py`).
 - [ ] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Add real-time LSL (Lab Streaming Layer) / OpenBCI / Muse EEG streaming drivers.
 - [x] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Sliding-window temporal operators (`avg(rate(cortex), 200ms)`, `rising_edge(...)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter (`editors/vscode/`).
 
