@@ -1,0 +1,61 @@
+// NeuroLang Example: Cognitive-Load Adaptive Working Memory (FAST -> COT -> DEEP_EXPLAIN)
+//
+// Uses temporal sliding-window averages + a declarative `mode` state machine to dynamically
+// scale local LLM reasoning depth based on the user's real-time cognitive load and ERN.
+
+chip adaptive_working_memory_v1 {
+    neurons: 120;
+    mea_channels: 16;
+    dt: 1.0ms;
+    window: 40ms;
+    plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+signal sustained_mid_load  = avg(state(LOAD), 180ms) > 0.45;
+signal sustained_high_load = avg(state(LOAD), 240ms) > 0.70;
+signal load_recovered      = avg(state(LOAD), 200ms) < 0.35;
+signal ern_spike           = rising_edge(state(ERN) > 0.58);
+
+mode reasoning_depth {
+    initial fast;
+
+    state fast {
+        on sustained_high_load -> deep_explain {
+            emit("MODE_CHANGE", mode="deep_explain");
+            emit("AUTO_EXPAND", reason="sustained_high_load", load=state(LOAD));
+        }
+        on sustained_mid_load -> cot {
+            emit("MODE_CHANGE", mode="cot");
+        }
+    }
+
+    state cot {
+        on sustained_high_load -> deep_explain {
+            emit("MODE_CHANGE", mode="deep_explain");
+            emit("AUTO_EXPAND", reason="cognitive_overload", load=state(LOAD));
+        }
+        on load_recovered -> fast {
+            emit("MODE_CHANGE", mode="fast");
+        }
+    }
+
+    state deep_explain {
+        on load_recovered -> fast {
+            emit("MODE_CHANGE", mode="fast");
+        }
+    }
+}
+
+on ern_spike cooldown 60ms {
+    emit("AGENT_ROLLBACK", ern=state(ERN));
+    reward(-0.8);
+}
+
+on mode(reasoning_depth) == fast and state(CONVERGED) > 0.50 cooldown 80ms {
+    route(target="local_small_llm_4b", mode="fast");
+    reward(+0.7);
+}

@@ -203,6 +203,19 @@ def main(argv: list[str] | None = None) -> int:
     chat_p.add_argument("--bridge-url", type=str, default=None, help="Server URL for ollama/vllm")
     chat_p.add_argument("--model", type=str, default=None, help="Model name for ollama/vllm")
     chat_p.add_argument("--ern-latency-ms", type=float, default=180.0, help="Visual-to-ERN alignment lag in ms")
+    chat_p.add_argument("--max-branches", type=int, default=3, help="Max ERN-pruned tree-search branches per turn")
+    chat_p.add_argument(
+        "--kb",
+        type=Path,
+        default=None,
+        help="Optional local notes/code directory to index for Brain-to-RAG retrieval",
+    )
+    chat_p.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=None,
+        help="Optional directory for Flow Shield automatic Markdown thought checkpoints",
+    )
     chat_p.add_argument("--prompt", type=str, default=None, help="Run a single non-interactive turn and exit")
     chat_p.add_argument(
         "--simulate-ern-at-ms",
@@ -270,6 +283,21 @@ def main(argv: list[str] | None = None) -> int:
                 default_model=args.model or "Qwen/Qwen2.5-3B-Instruct",
             )
 
+        brain_rag = None
+        if args.kb is not None:
+            from neurolang.rag import BrainRAG, LocalKnowledgeStore
+
+            store = LocalKnowledgeStore()
+            n_chunks = store.index_directory(args.kb)
+            print(f"  Indexed {n_chunks} local knowledge chunks from {args.kb} for Brain-to-RAG.")
+            brain_rag = BrainRAG(store)
+
+        flow_manager = None
+        if args.checkpoint_dir is not None:
+            from neurolang.flow import FlowShieldManager
+
+            flow_manager = FlowShieldManager(checkpoint_dir=args.checkpoint_dir)
+
         try:
             vm = NeuroVM.from_source(
                 prog_src,
@@ -280,7 +308,10 @@ def main(argv: list[str] | None = None) -> int:
             session = BrainAlignedChatSession(
                 vm,
                 llm_bridge=llm_bridge,
+                brain_rag=brain_rag,
+                flow_manager=flow_manager,
                 ern_latency_ms=args.ern_latency_ms,
+                max_branches=args.max_branches,
                 emit_text=lambda s: print(s, end="", flush=True),
             )
             if args.prompt is not None:

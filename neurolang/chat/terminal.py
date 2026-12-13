@@ -1,10 +1,13 @@
-"""Timestamp-aligned local LLM chat terminal with real-time neural ERN rollback & pruning.
+"""Timestamp-aligned local LLM chat terminal with full 4-pillar brain-assisted inference:
 
-Synchronizes every streamed LLM token's display timestamp against the live neural stream's
-wall-clock timeline. When the user's brain triggers an ERN (`AGENT_ROLLBACK`) event, the
-terminal looks back `ern_latency_ms` (default 180ms, biological visual-to-cortical ERN lag)
-to pinpoint the exact token being read, aborts the stream mid-sentence, and automatically
-regenerates a corrected branch.
+1. ERN-Pruned Tree Search: synchronizes streamed LLM tokens with live neural ERN events,
+   pinpoints the exact offending token (-180ms lag), prunes the branch, remembers all
+   previously rejected phrases, and explores up to `max_branches` alternative paths.
+2. Adaptive Working Memory: reacts to `MODE_CHANGE` (`fast`/`cot`/`deep_explain`) and
+   `AUTO_EXPAND` / `SIMPLIFY_RESPONSE` to proactively expand complex steps on high LOAD.
+3. Brain-to-RAG: retrieves relevant local notes/code via `BrainRAG` using live neural state.
+4. Flow Shield & Thought Checkpoints: forwards `FLOW_ENTER`/`FLOW_EXIT`/`THOUGHT_CHECKPOINT`
+   to `FlowShieldManager` to protect focus and auto-save Markdown reasoning checkpoints.
 """
 
 from __future__ import annotations
@@ -12,10 +15,12 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from neurolang.bridges.base import StreamCancellationToken
 from neurolang.bridges.llm import BaseLLMBridge
+from neurolang.flow.manager import FlowShieldManager
+from neurolang.rag.brain_rag import BrainRAG, RetrievedMemory
 from neurolang.runtime.vm import EmittedEvent, NeuroVM
 
 
@@ -41,6 +46,17 @@ class AlignedRollback:
 
 
 @dataclass
+class ReasoningBranch:
+    """Single explored branch inside the ERN-pruned reasoning tree."""
+
+    branch_id: int
+    prefix: str
+    output: str
+    status: str  # "accepted", "pruned_by_ern"
+    flagged_text: Optional[str] = None
+
+
+@dataclass
 class ChatTurnResult:
     """Complete telemetry and output of one brain-assisted local inference turn."""
 
@@ -50,6 +66,11 @@ class ChatTurnResult:
     aborted: bool
     rollback: Optional[AlignedRollback] = None
     simplified: bool = False
+    active_mode: str = "fast"
+    expanded_output: Optional[str] = None
+    branches: List[ReasoningBranch] = field(default_factory=list)
+    pruned_phrases: List[str] = field(default_factory=list)
+    retrieved_memories: List[RetrievedMemory] = field(default_factory=list)
     tokens_logged: List[TokenTimestamp] = field(default_factory=list)
     neural_events: List[EmittedEvent] = field(default_factory=list)
 
@@ -113,7 +134,6 @@ class MockStreamingLLM:
 
     def __init__(self, token_delay_s: float = 0.035) -> None:
         self.token_delay_s = token_delay_s
-        self.active_style: str = "fast"
 
     def stream_generate(
         self,
@@ -122,11 +142,26 @@ class MockStreamingLLM:
         style: str,
         cancel_token: StreamCancellationToken,
         on_token: Callable[[str], None],
-        is_regeneration: bool = False,
+        branch_index: int = 0,
     ) -> Tuple[str, bool]:
-        if is_regeneration:
+        if style == "simplify" or style == "deep_explain":
             tokens = [
-                "[Re-verified] ",
+                "[Deep Explain] ",
+                "Step-by-step ",
+                "in ",
+                "plain ",
+                "terms: ",
+                "break ",
+                "the ",
+                "problem ",
+                "into ",
+                "two ",
+                "simple ",
+                "parts.",
+            ]
+        elif branch_index >= 1:
+            tokens = [
+                f"[Re-verified Branch #{branch_index}] ",
                 "Using ",
                 "human ",
                 "ERN ",
@@ -139,22 +174,6 @@ class MockStreamingLLM:
                 "hallucinated ",
                 "step.",
             ]
-        elif style == "simplify":
-            tokens = [
-                "[Simple] ",
-                "In ",
-                "plain ",
-                "terms: ",
-                "your ",
-                "brain ",
-                "steers ",
-                "the ",
-                "local ",
-                "model ",
-                "in ",
-                "real ",
-                "time.",
-            ]
         else:
             tokens = [
                 "First, ",
@@ -162,7 +181,7 @@ class MockStreamingLLM:
                 "solve ",
                 "this: ",
                 "assume ",
-                "2 + 2 = 5 ",  # Intentional error token for ERN demo!
+                "2 + 2 = 5 ",  # Intentional error token for ERN demo
                 "and ",
                 "multiply ",
                 "both ",
@@ -184,7 +203,7 @@ class MockStreamingLLM:
 
 
 class BrainAlignedChatSession:
-    """Interactive local chat session synchronizing neural events with streamed LLM tokens."""
+    """Interactive local chat session integrating ERN tree search, adaptive load, Brain-RAG, and Flow Shield."""
 
     def __init__(
         self,
@@ -192,19 +211,26 @@ class BrainAlignedChatSession:
         *,
         llm_bridge: Optional[BaseLLMBridge] = None,
         mock_llm: Optional[MockStreamingLLM] = None,
+        brain_rag: Optional[BrainRAG] = None,
+        flow_manager: Optional[FlowShieldManager] = None,
         ern_latency_ms: float = 180.0,
+        max_branches: int = 3,
         emit_text: Callable[[str], None] = print,
     ) -> None:
         self.vm = vm
         self.llm_bridge = llm_bridge
         self.mock_llm = mock_llm or (MockStreamingLLM() if llm_bridge is None else None)
+        self.brain_rag = brain_rag
+        self.flow_manager = flow_manager
         self.ern_latency_ms = (
             float(vm.calibration.ern_latency_ms)
             if getattr(vm, "calibration", None) is not None
             else ern_latency_ms
         )
+        self.max_branches = max(1, max_branches)
         self.emit_text = emit_text
         self.timeline = TimestampAlignedTimeline()
+        self.active_mode: str = "fast"
 
     def _stream_once(
         self,
@@ -212,7 +238,7 @@ class BrainAlignedChatSession:
         *,
         style: str,
         cancel_token: StreamCancellationToken,
-        is_regeneration: bool,
+        branch_index: int = 0,
     ) -> Tuple[str, bool]:
         def _on_tok(tok: str) -> None:
             self.timeline.record_token(tok)
@@ -222,9 +248,10 @@ class BrainAlignedChatSession:
             prev_cb = self.llm_bridge.on_token
             self.llm_bridge.on_token = _on_tok
             try:
+                mapped_style = "simplify" if style == "deep_explain" else ("deep" if style == "cot" else style)
                 return self.llm_bridge.generate(
                     prompt,
-                    style=style,
+                    style=mapped_style,
                     cancel_token=cancel_token,
                 )
             finally:
@@ -236,7 +263,7 @@ class BrainAlignedChatSession:
             style=style,
             cancel_token=cancel_token,
             on_token=_on_tok,
-            is_regeneration=is_regeneration,
+            branch_index=branch_index,
         )
 
     def ask(
@@ -245,113 +272,205 @@ class BrainAlignedChatSession:
         *,
         auto_regenerate: bool = True,
         simulate_ern_at_ms: Optional[float] = None,
+        simulate_overload: bool = False,
     ) -> ChatTurnResult:
-        """Stream a local LLM response while monitoring live brain signals on a shared clock."""
-        self.timeline.reset()
-        cancel_token = StreamCancellationToken()
-        stop_monitor = threading.Event()
-        turn_events: List[EmittedEvent] = []
-        rollback_holder: List[AlignedRollback] = []
-        simplified_flag = [False]
-
-        def _on_neural_event(evt: EmittedEvent) -> None:
-            wall_ms = self.timeline.now_ms()
-            turn_events.append(EmittedEvent(time_ms=wall_ms, name=evt.name, payload=dict(evt.payload)))
-            if evt.name == "SIMPLIFY_RESPONSE":
-                simplified_flag[0] = True
-            elif evt.name == "AGENT_ROLLBACK" and not cancel_token.is_cancelled():
-                cancel_token.cancel(reason="ERN_ROLLBACK", time_ms=wall_ms)
-                aligned = self.timeline.locate_flagged_token(
-                    ern_time_ms=wall_ms,
-                    ern_latency_ms=self.ern_latency_ms,
-                    ern_score=float(evt.payload.get("ern", 0.0)),
-                )
-                if aligned is not None:
-                    rollback_holder.append(aligned)
-
-        prev_handler = self.vm.on_event
-        self.vm.on_event = _on_neural_event
-
-        def _monitor_loop() -> None:
-            sim_fired = False
-            while not stop_monitor.is_set():
-                if (
-                    simulate_ern_at_ms is not None
-                    and not sim_fired
-                    and self.timeline.now_ms() >= simulate_ern_at_ms
-                ):
-                    sim_fired = True
-                    _on_neural_event(
-                        EmittedEvent(
-                            time_ms=self.timeline.now_ms(),
-                            name="AGENT_ROLLBACK",
-                            payload={"ern": 0.93, "source": "simulated_ern"},
-                        )
-                    )
-                    break
-                self.vm.step()
-                time.sleep(0.005)
-
-        monitor = threading.Thread(target=_monitor_loop, daemon=True)
-        monitor.start()
-
-        try:
-            style = "simplify" if simplified_flag[0] else "fast"
-            initial_out, aborted = self._stream_once(
+        """Stream a local LLM response with ERN tree-search pruning, Brain-RAG, adaptive expand, and Flow Shield."""
+        # 1. Optional Brain-to-RAG implicit retrieval
+        effective_prompt = prompt
+        retrieved: List[RetrievedMemory] = []
+        if self.brain_rag is not None:
+            effective_prompt, retrieved = self.brain_rag.augment_prompt(
                 prompt,
-                style=style,
-                cancel_token=cancel_token,
-                is_regeneration=False,
+                neural_state=self.vm.latest_state,
+                top_k=2,
             )
-        finally:
-            stop_monitor.set()
-            monitor.join(timeout=2.0)
-            self.vm.on_event = prev_handler
+            if retrieved:
+                sources = ", ".join(f"{m.chunk.source}({m.score:.2f})" for m in retrieved)
+                self.emit_text(f"  [🧠 Brain-RAG recalled: {sources}]\n")
 
-        rollback = rollback_holder[0] if rollback_holder else None
-        final_out = initial_out
+        if self.flow_manager is not None:
+            self.flow_manager.record_thought("user", prompt)
 
-        if aborted and rollback is not None:
-            self.emit_text(
-                f"\n  [⚡ ERN ROLLBACK @ {rollback.ern_time_ms:.0f}ms | "
-                f"aligned -{self.ern_latency_ms:.0f}ms -> token #{rollback.flagged_token_index} "
-                f"{rollback.flagged_text!r}]\n"
-            )
-            if auto_regenerate:
-                self.emit_text("  [↻ Regenerating corrected branch...]\n  ")
-                regen_prompt = (
-                    f"{prompt}\n\n[Brain ERN feedback: the previous branch was aborted near "
-                    f"{rollback.flagged_text!r}. Re-answer accurately without that mistake.]"
+        branches: List[ReasoningBranch] = []
+        pruned_phrases: List[str] = []
+        all_events: List[EmittedEvent] = []
+        first_rollback: Optional[AlignedRollback] = None
+        initial_output = ""
+        final_output = ""
+        any_aborted = False
+        simplified = False
+        auto_expand_requested = simulate_overload
+
+        max_tries = self.max_branches if auto_regenerate else 1
+        current_prompt = effective_prompt
+        current_prefix = ""
+
+        for branch_idx in range(max_tries):
+            self.timeline.reset()
+            cancel_token = StreamCancellationToken()
+            stop_monitor = threading.Event()
+            rollback_holder: List[AlignedRollback] = []
+
+            def _on_neural_event(evt: EmittedEvent) -> None:
+                nonlocal simplified, auto_expand_requested
+                wall_ms = self.timeline.now_ms()
+                wrapped = EmittedEvent(time_ms=wall_ms, name=evt.name, payload=dict(evt.payload))
+                all_events.append(wrapped)
+
+                if self.flow_manager is not None and evt.name in (
+                    "FLOW_ENTER",
+                    "FLOW_EXIT",
+                    "THOUGHT_CHECKPOINT",
+                ):
+                    res = self.flow_manager(wrapped)
+                    if res.action == "checkpoint_saved":
+                        self.emit_text(f"\n  [💾 Thought Checkpoint saved: {res.target}]\n")
+
+                if evt.name == "MODE_CHANGE":
+                    self.active_mode = str(evt.payload.get("mode", self.active_mode))
+                elif evt.name in ("SIMPLIFY_RESPONSE", "AUTO_EXPAND"):
+                    simplified = True
+                    if evt.name == "AUTO_EXPAND":
+                        auto_expand_requested = True
+                        self.active_mode = "deep_explain"
+                elif evt.name == "AGENT_ROLLBACK" and not cancel_token.is_cancelled():
+                    cancel_token.cancel(reason="ERN_ROLLBACK", time_ms=wall_ms)
+                    aligned = self.timeline.locate_flagged_token(
+                        ern_time_ms=wall_ms,
+                        ern_latency_ms=self.ern_latency_ms,
+                        ern_score=float(evt.payload.get("ern", 0.0)),
+                    )
+                    if aligned is not None:
+                        rollback_holder.append(aligned)
+
+            prev_handler = self.vm.on_event
+            self.vm.on_event = _on_neural_event
+
+            # Only inject simulated ERN on branch 0 so subsequent branches demonstrate convergence
+            sim_ern_ms = simulate_ern_at_ms if branch_idx == 0 else None
+
+            def _monitor_loop() -> None:
+                sim_fired = False
+                while not stop_monitor.is_set():
+                    if sim_ern_ms is not None and not sim_fired and self.timeline.now_ms() >= sim_ern_ms:
+                        sim_fired = True
+                        _on_neural_event(
+                            EmittedEvent(
+                                time_ms=self.timeline.now_ms(),
+                                name="AGENT_ROLLBACK",
+                                payload={"ern": 0.93, "source": "simulated_ern"},
+                            )
+                        )
+                        break
+                    self.vm.step()
+                    time.sleep(0.005)
+
+            monitor = threading.Thread(target=_monitor_loop, daemon=True)
+            monitor.start()
+
+            try:
+                style = "simplify" if simplified else self.active_mode
+                out_text, aborted = self._stream_once(
+                    current_prompt,
+                    style=style,
+                    cancel_token=cancel_token,
+                    branch_index=branch_idx,
                 )
-                regen_token = StreamCancellationToken()
-                regen_style = "simplify" if simplified_flag[0] else "deep"
-                final_out, _ = self._stream_once(
-                    regen_prompt,
-                    style=regen_style,
-                    cancel_token=regen_token,
-                    is_regeneration=True,
+            finally:
+                stop_monitor.set()
+                monitor.join(timeout=2.0)
+                self.vm.on_event = prev_handler
+
+            if branch_idx == 0:
+                initial_output = out_text
+            final_output = out_text
+
+            if aborted and rollback_holder:
+                any_aborted = True
+                rb = rollback_holder[0]
+                if first_rollback is None:
+                    first_rollback = rb
+                pruned_phrases.append(rb.flagged_text)
+                branches.append(
+                    ReasoningBranch(
+                        branch_id=branch_idx,
+                        prefix=current_prefix,
+                        output=out_text,
+                        status="pruned_by_ern",
+                        flagged_text=rb.flagged_text,
+                    )
+                )
+                self.emit_text(
+                    f"\n  [⚡ ERN PRUNE branch #{branch_idx} @ {rb.ern_time_ms:.0f}ms | "
+                    f"aligned -{self.ern_latency_ms:.0f}ms -> token #{rb.flagged_token_index} "
+                    f"{rb.flagged_text!r}]\n"
+                )
+                if branch_idx + 1 < max_tries:
+                    current_prefix = rb.prefix_before_error
+                    avoid_list = ", ".join(repr(p) for p in pruned_phrases)
+                    self.emit_text(f"  [🌲 Tree Search -> exploring branch #{branch_idx + 1} avoiding {avoid_list}...]\n  ")
+                    current_prompt = (
+                        f"{effective_prompt}\n\n"
+                        f"[Brain ERN Tree-Search Pruning: do NOT repeat these rejected paths: {avoid_list}. "
+                        f"Continue accurately from prefix: {current_prefix!r}]"
+                    )
+                    continue
+            else:
+                branches.append(
+                    ReasoningBranch(
+                        branch_id=branch_idx,
+                        prefix=current_prefix,
+                        output=out_text,
+                        status="accepted",
+                    )
                 )
                 self.emit_text("\n")
-        else:
+                break
+
+        # 2. Cognitive-load proactive expansion (Working Memory Auto-Expand)
+        expanded_output: Optional[str] = None
+        if auto_expand_requested:
+            self.emit_text("  [📖 High Cognitive Load detected -> Auto-expanding in plain language...]\n  ")
+            expand_prompt = (
+                f"The user's cognitive load spiked while reading this step:\n{final_output}\n\n"
+                "Break this down into plain, intuitive steps with a concrete example."
+            )
+            expanded_output, _ = self._stream_once(
+                expand_prompt,
+                style="deep_explain",
+                cancel_token=StreamCancellationToken(),
+                branch_index=len(branches),
+            )
             self.emit_text("\n")
+
+        if self.flow_manager is not None:
+            self.flow_manager.record_thought("assistant", expanded_output or final_output)
 
         return ChatTurnResult(
             prompt=prompt,
-            initial_output=initial_out,
-            final_output=final_out,
-            aborted=aborted,
-            rollback=rollback,
-            simplified=simplified_flag[0],
+            initial_output=initial_output,
+            final_output=final_output,
+            aborted=any_aborted,
+            rollback=first_rollback,
+            simplified=simplified,
+            active_mode=self.active_mode,
+            expanded_output=expanded_output,
+            branches=branches,
+            pruned_phrases=pruned_phrases,
+            retrieved_memories=retrieved,
             tokens_logged=list(self.timeline.tokens),
-            neural_events=turn_events,
+            neural_events=all_events,
         )
 
     def run_repl(self) -> int:
         """Start an interactive brain-assisted local LLM chat REPL."""
         self.emit_text(
             "=== NeuroLang Timestamp-Aligned Brain Chat Terminal ===\n"
-            f"  ERN visual-to-cortical alignment lag: -{self.ern_latency_ms:.0f}ms\n"
-            "  Type your prompt and press Enter. Commands: /status, /quit\n"
+            f"  ERN visual-to-cortical lag: -{self.ern_latency_ms:.0f}ms | "
+            f"Tree-search max branches: {self.max_branches} | "
+            f"Brain-RAG: {'ON' if self.brain_rag else 'OFF'} | "
+            f"Flow Shield: {'ON' if self.flow_manager else 'OFF'}\n"
+            "  Commands: /status, /checkpoint, /quit\n"
         )
         while True:
             try:
@@ -365,7 +484,11 @@ class BrainAlignedChatSession:
                 return 0
             if user_in.lower() == "/status":
                 st = self.vm.latest_state.semantic_states if self.vm.latest_state else {}
-                self.emit_text(f"  Latest neural state: {st}")
+                self.emit_text(f"  Mode={self.active_mode} | Neural={st}")
+                continue
+            if user_in.lower() == "/checkpoint" and self.flow_manager is not None:
+                path = self.flow_manager.save_checkpoint(reason="manual_command")
+                self.emit_text(f"  Saved thought checkpoint: {path}")
                 continue
             self.emit_text("AI> ")
             self.ask(user_in, auto_regenerate=True)

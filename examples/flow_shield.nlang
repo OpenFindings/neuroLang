@@ -1,0 +1,50 @@
+// NeuroLang Example: Flow Shield & Fatigue Thought Checkpoint
+//
+// Protects human deep-focus flow states (silencing distractions via FLOW_ENTER) and
+// automatically snapshots the user's reasoning progress into a Markdown Thought Checkpoint
+// when sustained fatigue or focus drop is detected.
+
+chip flow_shield_v1 {
+    neurons: 120;
+    mea_channels: 16;
+    dt: 1.0ms;
+    window: 40ms;
+    plasticity: r_stdp;
+}
+
+region sensory [0..3];
+region cortex  [4..11];
+region readout [12..15];
+
+signal in_deep_focus = avg(state(ATTENTION), 180ms) > 0.55 and avg(state(LOAD), 180ms) < 0.75;
+signal fatigue_high  = avg(state(FATIGUE), 180ms) > 0.55 or avg(state(LOAD), 220ms) > 0.80;
+signal focus_dropped = avg(state(ATTENTION), 180ms) < 0.35;
+
+mode flow_state {
+    initial idle;
+
+    state idle {
+        on in_deep_focus -> deep_flow {
+            emit("FLOW_ENTER", attention=state(ATTENTION));
+            log("Entered deep flow -> Flow Shield ON");
+        }
+    }
+
+    state deep_flow {
+        on fatigue_high -> fatigued {
+            emit("FLOW_EXIT", reason="fatigue");
+            emit("THOUGHT_CHECKPOINT", reason="fatigue_surge", fatigue=state(FATIGUE));
+            log("Fatigue detected -> Saved Thought Checkpoint");
+        }
+        on focus_dropped -> idle {
+            emit("FLOW_EXIT", reason="focus_dropped");
+            log("Focus dropped -> Flow Shield OFF");
+        }
+    }
+
+    state fatigued {
+        on in_deep_focus -> deep_flow {
+            emit("FLOW_ENTER", attention=state(ATTENTION));
+        }
+    }
+}

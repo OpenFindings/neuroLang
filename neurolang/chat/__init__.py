@@ -5,6 +5,7 @@ from neurolang.chat.terminal import (
     BrainAlignedChatSession,
     ChatTurnResult,
     MockStreamingLLM,
+    ReasoningBranch,
     TimestampAlignedTimeline,
     TokenTimestamp,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "BrainAlignedChatSession",
     "ChatTurnResult",
     "MockStreamingLLM",
+    "ReasoningBranch",
     "TimestampAlignedTimeline",
     "TokenTimestamp",
 ]

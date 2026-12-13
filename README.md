@@ -192,22 +192,31 @@ python3 -m neurolang run examples/agent_copilot.nlang --source lsl --bridge olla
 
 ---
 
-## Personal Calibration & Timestamp-Aligned Local Chat Terminal
+## Human-in-the-Loop Local Inference (4 Pillars)
 
-To actually use your own brain for real-time local LLM steering (ERN pruning + cognitive load adaptation), `neurolang` includes two end-to-end tools:
+`neurolang` combines four zero-dependency modules so your own brain can actively steer local small LLMs and protect your deep work:
 
-1. **10-Minute Personal Calibration (`neurolang/calibration/`)**: guides you through 3 blocks (Calm Baseline, Mental Math Cognitive Load, and Correct-vs-Wrong ERN Oddball trials) and trains zero-dependency L2-regularized personal linear probes (`ATTENTION`, `LOAD`, `ERN`) saved to JSON.
-2. **Timestamp-Aligned Local Chat Terminal (`neurolang/chat/`)**: synchronizes every streamed LLM token's wall-clock display timestamp with the background `NeuroVM` neural stream. When your brain fires an ERN (`AGENT_ROLLBACK`), the terminal looks back `ern_latency_ms` (default **180ms**) to pinpoint the **exact token you were reading**, aborts the stream mid-sentence, and automatically regenerates a corrected branch.
+1. **10-Minute Personal Calibration (`neurolang/calibration/`)**: 3-block protocol (Calm Baseline, Mental Math Load, Correct-vs-Wrong ERN Oddball) training personal L2-regularized linear probes (`ATTENTION`, `LOAD`, `ERN`) saved to JSON.
+2. **ERN-Pruned Tree Search & Timestamp-Aligned Chat (`neurolang/chat/`)**: synchronizes every streamed token's display time with the background `NeuroVM` stream. On `AGENT_ROLLBACK`, looks back `180ms` to pinpoint the exact offending token, prunes the branch, remembers all rejected phrases, and explores up to `--max-branches` alternative paths.
+3. **Cognitive-Load Adaptive Working Memory (`examples/adaptive_reasoning.nlang`)**: 3-tier `mode` state machine (`fast` → `cot` → `deep_explain`) that automatically expands complex steps in plain language (`AUTO_EXPAND`) when sustained `LOAD` spikes.
+4. **Brain-to-RAG (`neurolang/rag/`) & Flow Shield (`neurolang/flow/`, `examples/flow_shield.nlang`)**: `BrainRAG` maps neural embeddings into a local Markdown/code vector store (`--kb`), while `FlowShieldManager` triggers Do-Not-Disturb on `FLOW_ENTER` and auto-saves Markdown **Thought Checkpoints** (`--checkpoint-dir`) on fatigue.
 
 ```bash
 # 1. Run personal calibration (add --quick for a ~1s dry-run)
 python3 -m neurolang calibrate --source lsl --subject me --output my_brain.json
 
-# 2. Launch timestamp-aligned local chat with your calibration profile + Ollama
-python3 -m neurolang chat --source lsl --calibration my_brain.json --bridge ollama --model llama3.2:3b
+# 2. Launch full 4-pillar brain-assisted local chat with Ollama + Brain-RAG + Flow Shield
+python3 -m neurolang chat \
+  --program examples/adaptive_reasoning.nlang \
+  --source lsl \
+  --calibration my_brain.json \
+  --kb ./my_notes \
+  --checkpoint-dir ./checkpoints \
+  --bridge ollama --model llama3.2:3b
 
-# Zero-hardware single-turn demo (shows mid-stream ERN token pinpointing & auto-regeneration)
-python3 -m neurolang chat --source replay --prompt "Solve 2 + 2 step by step." --simulate-ern-at-ms 260
+# Zero-hardware single-turn demo (ERN tree-search pruning + Brain-RAG + Flow Shield)
+python3 -m neurolang chat --source replay --kb examples --checkpoint-dir /tmp/nl_cp \
+  --prompt "Explain ERN pruning." --simulate-ern-at-ms 220
 ```
 
 ---
