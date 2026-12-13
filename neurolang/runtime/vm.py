@@ -66,6 +66,7 @@ class NeuroVM:
         program: Program,
         seed: int = 42,
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
+        source: Optional[Any] = None,
     ) -> None:
         self.program = program
         self.on_event = on_event
@@ -78,17 +79,28 @@ class NeuroVM:
         window_ms = float(cfg.get("window", 40.0))
         plasticity = str(cfg.get("plasticity", "r_stdp"))
 
-        self.organoid = OrganoidChip(
-            num_neurons=num_neurons,
-            dt_ms=dt_ms,
-            plasticity=plasticity,
-            seed=seed,
-        )
-        self.mea = VirtualMEA(self.organoid, num_channels=num_channels)
-        for reg in program.regions:
-            self.mea.register_region(reg.name, reg.channels)
+        if source is None:
+            self.organoid: Optional[OrganoidChip] = OrganoidChip(
+                num_neurons=num_neurons,
+                dt_ms=dt_ms,
+                plasticity=plasticity,
+                seed=seed,
+            )
+            self.mea: Any = VirtualMEA(self.organoid, num_channels=num_channels)
+            self.source: Any = self.mea
+            self.dt_ms: float = dt_ms
+        else:
+            self.organoid = None
+            self.source = source
+            self.mea = source
+            self.dt_ms = float(getattr(source, "dt_ms", dt_ms))
 
-        self.encoder = SpatiotemporalNeuralEncoder(window_ms=window_ms, dt_ms=dt_ms)
+        for reg in program.regions:
+            self.source.register_region(reg.name, reg.channels)
+
+        self.encoder = SpatiotemporalNeuralEncoder(window_ms=window_ms, dt_ms=self.dt_ms)
+        self._step_count: int = 0
+        self._external_spikes: int = 0
 
         self._handler_last_fired: List[float] = [-1e9] * len(program.handlers)
         self._fired_injections: set[int] = set()
@@ -111,8 +123,9 @@ class NeuroVM:
         source: str,
         seed: int = 42,
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
+        signal_source: Optional[Any] = None,
     ) -> "NeuroVM":
-        return cls(parse_source(source), seed=seed, on_event=on_event)
+        return cls(parse_source(source), seed=seed, on_event=on_event, source=signal_source)
 
     def _eval_expr(
         self,
@@ -370,13 +383,15 @@ class NeuroVM:
         elif name == "reward":
             if not args:
                 raise NeuroRuntimeError(f"reward() requires a scalar value (line {stmt.line})")
-            self.organoid.inject_dopamine(float(args[0]))
+            if self.organoid is not None:
+                self.organoid.inject_dopamine(float(args[0]))
 
         elif name == "modulate":
-            if "inhibition" in kwargs:
-                self.organoid.set_inhibition_gain(float(kwargs["inhibition"]))
-            if "plasticity" in kwargs:
-                self.organoid.set_plasticity_gain(float(kwargs["plasticity"]))
+            if self.organoid is not None:
+                if "inhibition" in kwargs:
+                    self.organoid.set_inhibition_gain(float(kwargs["inhibition"]))
+                if "plasticity" in kwargs:
+                    self.organoid.set_plasticity_gain(float(kwargs["plasticity"]))
 
         elif name == "log":
             msg = str(args[0]) if args else ""
@@ -389,10 +404,13 @@ class NeuroVM:
             raise NeuroRuntimeError(f"Unknown NeuroLang action '{name}()' at line {stmt.line}")
 
     def step(self) -> tuple[MEAFrame, NeuralState]:
-        """Advance the organoid + MEA + encoder + NeuroLang reactive loop by 1 timestep."""
-        frame = self.mea.step()
+        """Advance the signal source + encoder + NeuroLang reactive loop by 1 timestep."""
+        frame = self.source.step()
+        self._step_count += 1
+        if self.organoid is None:
+            self._external_spikes += sum(frame.channel_spikes)
         self.encoder.push(frame)
-        state = self.encoder.encode_latest(self.mea.regions)
+        state = self.encoder.encode_latest(self.source.regions)
         self.latest_state = state
 
         # Evaluate derived signals in declaration order
@@ -411,7 +429,7 @@ class NeuroVM:
         self._advance_modes(state, signals)
 
         # Wait until one full sliding window has accumulated before evaluating reactive rules
-        if self.organoid.step_idx >= self.encoder.max_frames:
+        if self._step_count >= self.encoder.max_frames:
             for idx, handler in enumerate(self.program.handlers):
                 if state.time_ms - self._handler_last_fired[idx] < handler.cooldown_ms:
                     continue
@@ -422,10 +440,10 @@ class NeuroVM:
         return frame, state
 
     def run(self, duration_ms: float = 500.0, sample_every_ms: float = 10.0) -> ExecutionTrace:
-        """Run the closed-loop organoid-language simulation for `duration_ms` milliseconds."""
-        init_w = self.organoid.mean_excitatory_weight()
-        total_steps = max(1, int(round(duration_ms / self.organoid.dt_ms)))
-        sample_every = max(1, int(round(sample_every_ms / self.organoid.dt_ms)))
+        """Run the closed-loop organoid or live BCI execution for `duration_ms` milliseconds."""
+        init_w = self.organoid.mean_excitatory_weight() if self.organoid is not None else 0.0
+        total_steps = max(1, int(round(duration_ms / self.dt_ms)))
+        sample_every = max(1, int(round(sample_every_ms / self.dt_ms)))
         timeline: List[Dict[str, Any]] = []
 
         for step_i in range(total_steps):
@@ -438,7 +456,10 @@ class NeuroVM:
                         "rates": {k: round(v, 1) for k, v in state.region_firing_rate.items()},
                         "sync": {k: round(v, 3) for k, v in state.region_synchrony.items()},
                         "dopamine": round(state.dopamine, 3),
-                        "mean_exc_weight": round(self.organoid.mean_excitatory_weight(), 4),
+                        "mean_exc_weight": round(
+                            self.organoid.mean_excitatory_weight() if self.organoid is not None else 0.0,
+                            4,
+                        ),
                         "modes": dict(self._mode_current),
                     }
                 )
@@ -448,9 +469,15 @@ class NeuroVM:
             duration_ms=duration_ms,
             total_steps=total_steps,
             initial_exc_weight=init_w,
-            final_exc_weight=self.organoid.mean_excitatory_weight(),
-            total_spikes=self.organoid.total_spikes,
-            total_energy_nj=self.organoid.total_energy_nj,
+            final_exc_weight=(
+                self.organoid.mean_excitatory_weight() if self.organoid is not None else 0.0
+            ),
+            total_spikes=(
+                self.organoid.total_spikes if self.organoid is not None else self._external_spikes
+            ),
+            total_energy_nj=(
+                self.organoid.total_energy_nj if self.organoid is not None else 0.0
+            ),
             events=list(self.events),
             logs=list(self.logs),
             timeline=timeline,

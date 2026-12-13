@@ -32,14 +32,17 @@ def _format_trace(trace: ExecutionTrace) -> str:
         f"  Duration: {trace.duration_ms:.1f} ms ({trace.total_steps} steps) | "
         f"Total Spikes: {trace.total_spikes}"
     )
-    lines.append(
-        f"  R-STDP Synaptic Drift: {trace.initial_exc_weight:.4f} -> {trace.final_exc_weight:.4f} "
-        f"({delta_w:+.4f})"
-    )
-    lines.append(
-        f"  Organoid Energy: {trace.total_energy_nj:.2f} nJ (~{power_uw:.2f} uW)  "
-        f"[vs 300W Silicon GPU: ~{ratio:,.0f}x lower cluster power]"
-    )
+    if trace.total_energy_nj > 0.0:
+        lines.append(
+            f"  R-STDP Synaptic Drift: {trace.initial_exc_weight:.4f} -> {trace.final_exc_weight:.4f} "
+            f"({delta_w:+.4f})"
+        )
+        lines.append(
+            f"  Organoid Energy: {trace.total_energy_nj:.2f} nJ (~{power_uw:.2f} uW)  "
+            f"[vs 300W Silicon GPU: ~{ratio:,.0f}x lower cluster power]"
+        )
+    else:
+        lines.append("  Mode: External BCI / Recording Signal Source (read-only scalp EEG)")
     lines.append("-" * 74)
     lines.append("  Emitted Host Events (Organoid -> Silicon Agent / Local LLM):")
     if not trace.events:
@@ -115,6 +118,36 @@ def main(argv: list[str] | None = None) -> int:
         default="Summarize the current reasoning step concisely.",
         help="Prompt sent when LLM_ROUTE fires",
     )
+    run_p.add_argument(
+        "--source",
+        choices=("organoid", "replay", "lsl", "openbci", "muse"),
+        default="organoid",
+        help="Neural signal source: simulated organoid (default) or BCI/recording driver",
+    )
+    run_p.add_argument(
+        "--recording",
+        type=Path,
+        default=None,
+        help="Path to CSV, JSON, or MNE (.fif/.edf) recording when --source replay (omit for synthetic EEG)",
+    )
+    run_p.add_argument(
+        "--stream-name",
+        type=str,
+        default=None,
+        help="Optional LSL stream name filter for --source lsl or --source muse",
+    )
+    run_p.add_argument(
+        "--board",
+        type=str,
+        default="synthetic",
+        help="OpenBCI board type (synthetic, cyton, ganglion, cyton_daisy) for --source openbci",
+    )
+    run_p.add_argument(
+        "--serial-port",
+        type=str,
+        default="",
+        help="Serial port for physical OpenBCI dongle (e.g. /dev/ttyUSB0 or COM3)",
+    )
 
     parse_p = sub.add_parser("check", help="Lex and parse a .nlang file without executing it")
     parse_p.add_argument("file", type=Path, help="Path to .nlang program")
@@ -133,6 +166,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
+        signal_source = None
+        if args.source == "replay":
+            from neurolang.drivers import RecordingReplayDriver
+
+            if args.recording is not None:
+                signal_source = RecordingReplayDriver.from_file(args.recording)
+            else:
+                signal_source = RecordingReplayDriver.from_synthetic_eeg(
+                    duration_s=max(1.0, args.duration / 1000.0),
+                    seed=args.seed,
+                )
+        elif args.source == "lsl":
+            from neurolang.drivers import LSLDriver
+
+            signal_source = LSLDriver(stream_name=args.stream_name)
+        elif args.source == "openbci":
+            from neurolang.drivers import OpenBCIDriver
+
+            signal_source = OpenBCIDriver(board=args.board, serial_port=args.serial_port)
+        elif args.source == "muse":
+            from neurolang.drivers import MuseDriver
+
+            signal_source = MuseDriver(stream_name=args.stream_name)
+
         bridge = None
         if args.bridge == "ollama":
             from neurolang.bridges import OllamaBridge
@@ -161,11 +218,22 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("--bridge-url is required when using --bridge mcp-http")
             bridge = MCPBridge(transport="http", endpoint_url=args.bridge_url)
 
-        vm = NeuroVM.from_source(source, seed=args.seed, on_event=bridge)
-        trace = vm.run(duration_ms=args.duration)
+        try:
+            vm = NeuroVM.from_source(
+                source,
+                seed=args.seed,
+                on_event=bridge,
+                signal_source=signal_source,
+            )
+            trace = vm.run(duration_ms=args.duration)
+        finally:
+            if signal_source is not None and hasattr(signal_source, "close"):
+                signal_source.close()
+
         if args.as_json:
             payload = {
                 "chip_name": trace.chip_name,
+                "source": args.source,
                 "duration_ms": trace.duration_ms,
                 "total_spikes": trace.total_spikes,
                 "initial_exc_weight": trace.initial_exc_weight,
@@ -194,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, indent=2))
         else:
             print(_format_trace(trace))
+            if args.source != "organoid":
+                print(f"  Signal Source: {args.source} ({signal_source.num_channels} ch @ {signal_source.sfreq_hz:.1f} Hz)")
             if bridge is not None:
                 print(f"  Bridge ({args.bridge}) processed {len(bridge.history)} events.")
         return 0

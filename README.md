@@ -170,13 +170,35 @@ python3 -m neurolang run examples/agent_copilot.nlang --bridge vllm --bridge-url
 
 ---
 
+## Live BCI Hardware & Recording Drivers (LSL / OpenBCI / Muse / Replay)
+
+`neurolang/drivers/` lets the **exact same `.nlang` program** run on simulated organoid wetware, offline recordings (CSV / JSON / MNE `.fif`/`.edf`), or live human EEG headsets:
+
+- **`RecordingReplayDriver`** (`neurolang/drivers/replay.py`): zero-dependency CSV/JSON/synthetic EEG replay + optional MNE-Python `.fif`/`.edf` support (`pip install mne`).
+- **`LSLDriver`** (`neurolang/drivers/lsl.py`): ingests any Lab Streaming Layer EEG stream (`pip install pylsl`).
+- **`OpenBCIDriver`** (`neurolang/drivers/openbci.py`): Cyton, Ganglion, Cyton+Daisy, and Synthetic boards via BrainFlow (`pip install brainflow`).
+- **`MuseDriver`** (`neurolang/drivers/muse.py`): 4-channel Muse 2 / Muse S (`TP9`, `AF7`, `AF8`, `TP10`) with anatomical 3D scalp coordinates over LSL.
+
+```bash
+# Run agent_copilot.nlang on built-in synthetic scalp EEG (zero deps)
+python3 -m neurolang run examples/agent_copilot.nlang --source replay --duration 600
+
+# Replay a real CSV / JSON / MNE (.fif, .edf) EEG recording
+python3 -m neurolang run examples/agent_copilot.nlang --source replay --recording path/to/recording.fif
+
+# Full human-in-the-loop stack: live LSL EEG headset -> NeuroLang -> local Ollama 4B LLM
+python3 -m neurolang run examples/agent_copilot.nlang --source lsl --bridge ollama --model llama3.2:3b
+```
+
+---
+
 ## Roadmap & Contributions Welcome
 
-We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**! Pick a **Good First Issue**:
+We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**!
 
-- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python (Phase 1 recording embeddings merged in PR #5).
+- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python (Phase 1 recording embeddings merged in PR #5; `.nlang` recording replay runtime integrated via `RecordingReplayDriver`).
 - [x] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Host bridges for Ollama, vLLM/OpenAI-compatible APIs, and MCP (`neurolang/bridges/`, `examples/llm_agent_bridge.py`).
-- [ ] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Add real-time LSL (Lab Streaming Layer) / OpenBCI / Muse EEG streaming drivers.
+- [x] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Real-time LSL, OpenBCI, Muse, and CSV/JSON/MNE recording replay drivers (`neurolang/drivers/`, CLI `--source`).
 - [x] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Sliding-window temporal operators (`avg(rate(cortex), 200ms)`, `rising_edge(...)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter (`editors/vscode/`).
 
 ## License
