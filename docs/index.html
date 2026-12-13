@@ -34,12 +34,14 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
     .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
     .btn-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    button {
+    button, a.btn-link {
       font-size: 12px; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border);
       background: var(--secondary); color: var(--fg); cursor: pointer; font-weight: 500;
+      text-decoration: none; display: inline-flex; align-items: center;
     }
-    button:hover { opacity: 0.88; }
+    button:hover, a.btn-link:hover { opacity: 0.88; }
     button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    a.btn-cta { background: #ff6b35; border-color: #ff6b35; color: #fff; font-weight: 600; }
     button.err { color: var(--error); }
     button.warn { color: var(--warning); }
     button.ok { color: var(--success); }
@@ -79,6 +81,8 @@
         <p class="subtitle">Izhikevich Spiking Neurons + 16-Ch Virtual MEA + Universal-Brain-Inspired Spatiotemporal Encoder + Closed-Loop NeuroLang (.nlang) VM</p>
       </div>
       <div class="btn-group">
+        <a class="btn-link btn-cta" href="https://humannode.dev/#p-eeg" target="_blank" rel="noopener noreferrer">Get NeuroNode EEG →</a>
+        <a class="btn-link" href="https://github.com/OpenFindings/neuroLang" target="_blank" rel="noopener noreferrer">GitHub</a>
         <button id="btnToggle" class="primary">Pause</button>
         <button id="btnReset">Reset Chip</button>
       </div>
