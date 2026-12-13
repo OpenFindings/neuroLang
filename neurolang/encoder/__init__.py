@@ -6,6 +6,7 @@ from neurolang.encoder.spatiotemporal import (
     NeuralToken,
     SpatiotemporalNeuralEncoder,
     UniversalBrainAdapter,
+    pool_ubm_embeddings,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "NeuralToken",
     "SpatiotemporalNeuralEncoder",
     "UniversalBrainAdapter",
+    "pool_ubm_embeddings",
 ]

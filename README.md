@@ -235,8 +235,11 @@ python3 -m neurolang run examples/agent_copilot.nlang --source lsl --bridge olla
 4. **Brain-to-RAG (`neurolang/rag/`) & Flow Shield (`neurolang/flow/`, `examples/flow_shield.nlang`)**: `BrainRAG` maps neural embeddings into a local Markdown/code vector store (`--kb`), while `FlowShieldManager` triggers Do-Not-Disturb on `FLOW_ENTER` and auto-saves Markdown **Thought Checkpoints** (`--checkpoint-dir`) on fatigue.
 
 ```bash
-# 1. Run personal calibration (add --quick for a ~1s dry-run)
+# 1. Run personal calibration (built-in zero-dep DSP or Meta Universal Brain --encoder ubm)
 python3 -m neurolang calibrate --source neuronode --subject me --output my_brain.json
+# Or train personal linear probes on frozen Meta universal-brain-tiny (192D) embeddings:
+# pip install universal-brain mne
+python3 -m neurolang calibrate --source neuronode --encoder ubm --ubm-checkpoint tiny --output my_ubm_brain.json
 
 # 2. Full local brain-powered inference: Fast 3B <-> Strong 14B escalation + Logprob x ERN fusion
 python3 -m neurolang chat \
@@ -258,11 +261,11 @@ python3 -m neurolang chat --source replay --fusion-gate \
 
 ## Roadmap & Contributions Welcome
 
-We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**!
+All 4 v0.1 roadmap milestones are now complete! Contributions for v0.2 are warmly welcome:
 
-- [ ] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Complete `UniversalBrainAdapter` with Meta's `facebook/universal-brain-tiny` / `base` weights for real EEG/MEG/iEEG/fMRI/fNIRS files via MNE-Python (Phase 1 recording embeddings merged in PR #5; `.nlang` recording replay runtime integrated via `RecordingReplayDriver`).
-- [x] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Host bridges for Ollama, vLLM/OpenAI-compatible APIs, and MCP (`neurolang/bridges/`, `examples/llm_agent_bridge.py`).
-- [x] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Real-time LSL, OpenBCI, Muse, and CSV/JSON/MNE recording replay drivers (`neurolang/drivers/`, CLI `--source`).
+- [x] **NeuroAI** ([#1](https://github.com/OpenFindings/neuroLang/issues/1)): Meta `facebook/universal-brain-tiny` / `base` adapter (`UniversalBrainAdapter`), frozen-embedding linear-probe personal calibration (`neurolang calibrate --encoder ubm`), and MNE recording decoding (`examples/universal_brain_mne.py`, `examples/ubm_calibrated_nlang.py`).
+- [x] **AI Agents** ([#2](https://github.com/OpenFindings/neuroLang/issues/2)): Host bridges for Ollama, vLLM/OpenAI-compatible APIs, MCP, Logprob × ERN fusion, and `DualModelRouter` (`neurolang/bridges/`).
+- [x] **Hardware / BCI** ([#3](https://github.com/OpenFindings/neuroLang/issues/3)): Real-time LSL, OpenBCI, Muse, NeuroNode EEG, and CSV/JSON/MNE recording replay drivers (`neurolang/drivers/`, CLI `--source`).
 - [x] **Compiler & Tooling** ([#4](https://github.com/OpenFindings/neuroLang/issues/4)): Sliding-window temporal operators (`avg(rate(cortex), 200ms)`, `rising_edge(...)`), finite-state machines (`mode`), and a VS Code `.nlang` syntax highlighter (`editors/vscode/`).
 
 ## License

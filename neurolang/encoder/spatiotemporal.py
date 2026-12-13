@@ -14,7 +14,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Protocol, Sequence, Tuple, overload
+from typing import Any, Deque, Dict, List, Optional, Protocol, Sequence, Tuple, overload
 
 from neurolang.wetware.mea import MEAFrame
 
@@ -101,10 +101,12 @@ class SpatiotemporalNeuralEncoder:
         window_ms: float = 40.0,
         dt_ms: float = 1.0,
         calibration: Any = None,
+        ubm_adapter: Any = None,
     ) -> None:
         self.window_ms = window_ms
         self.dt_ms = dt_ms
         self.calibration = calibration
+        self.ubm_adapter = ubm_adapter
         self.max_frames = max(8, int(round(window_ms / dt_ms)))
         self._buffer: Deque[MEAFrame] = deque(maxlen=self.max_frames)
         # Running exponential moving average of token embeddings to detect surprise / ERN
@@ -280,7 +282,16 @@ class SpatiotemporalNeuralEncoder:
         }
 
         if self.calibration is not None:
-            feat_vec = pooled + [global_sync, cortex_sync, pred_err]
+            if (
+                getattr(self.calibration, "encoder_type", "dsp") == "ubm"
+                and self.ubm_adapter is not None
+            ):
+                feat_vec = self.ubm_adapter.extract_window_embeddings(
+                    window_frames,
+                    sfreq_hz=fs_hz,
+                )
+            else:
+                feat_vec = pooled + [global_sync, cortex_sync, pred_err]
             for prim in ("ATTENTION", "LOAD", "ERN"):
                 pred = self.calibration.predict(prim, feat_vec)
                 if pred is not None:
@@ -461,3 +472,169 @@ class UniversalBrainAdapter:
         if regions is None or dt_ms is None:
             raise TypeError("MEA-frame input requires regions and dt_ms")
         return self.fallback.encode(window_frames, regions, dt_ms)
+
+    def embed_recording_windows(
+        self,
+        recording: str | Path,
+        *,
+        starts: Sequence[float],
+        duration: float,
+    ) -> List[List[float]]:
+        """Extract mean-pooled dense feature vectors (shape: [n_windows, D]) from an MNE recording."""
+        raw_tokens = self.encode_recording(recording, starts=starts, duration=duration)
+        return pool_ubm_embeddings(raw_tokens)
+
+    def extract_window_embeddings(
+        self,
+        window_frames: Sequence[MEAFrame],
+        *,
+        sfreq_hz: float = 250.0,
+        channel_names: Optional[Sequence[str]] = None,
+    ) -> List[float]:
+        """Convert a live/buffered MEA/EEG `MEAFrame` window into a frozen Universal Brain embedding.
+
+        Writes an ephemeral in-memory MNE `.fif` file so Meta's official `load_processor()`
+        applies the exact checkpoint preprocessing and spatial conventions.
+        """
+        if not window_frames:
+            raise ValueError("window_frames must not be empty")
+
+        try:
+            import mne  # type: ignore[import-not-found]
+            import numpy as np  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "Live Universal Brain window extraction requires 'mne' and 'numpy'. "
+                "Install the optional Universal Brain dependencies (`pip install universal-brain mne`)."
+            ) from exc
+
+        import tempfile
+
+        n_ch = len(window_frames[0].lfp)
+        n_t = len(window_frames)
+        # Convert uV-like LFP samples to Volts for MNE convention
+        data_v = np.zeros((n_ch, n_t), dtype=np.float64)
+        for t_idx, frame in enumerate(window_frames):
+            for ch_idx in range(n_ch):
+                data_v[ch_idx, t_idx] = float(frame.lfp[ch_idx]) * 1e-6
+
+        ch_type = "eeg" if self.device_modality == "eeg" else "seeg"
+        names = list(channel_names[:n_ch]) if channel_names else [f"CH{i}" for i in range(n_ch)]
+        info = mne.create_info(ch_names=names, sfreq=float(sfreq_hz), ch_types=[ch_type] * n_ch)
+        raw = mne.io.RawArray(data_v, info, verbose=False)
+
+        # Attach 3D sensor positions from the frame coordinates (scaled to meters for MNE)
+        coords = window_frames[-1].coords_3d
+        if len(coords) >= n_ch and hasattr(mne.channels, "make_dig_montage"):
+            ch_pos = {
+                names[i]: np.array(
+                    [coords[i][0] * 0.08, coords[i][1] * 0.08, coords[i][2] * 0.08],
+                    dtype=np.float64,
+                )
+                for i in range(n_ch)
+            }
+            montage = mne.channels.make_dig_montage(ch_pos=ch_pos, coord_frame="head")
+            raw.set_montage(montage, on_missing="ignore", verbose=False)
+
+        duration_s = max(0.05, n_t / float(sfreq_hz))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fif_path = Path(tmpdir) / "window_raw.fif"
+            raw.save(fif_path, overwrite=True, verbose=False)
+            pooled = self.embed_recording_windows(fif_path, starts=[0.0], duration=duration_s)
+        return pooled[0]
+
+    def decode_recording(
+        self,
+        recording: str | Path,
+        *,
+        starts: Sequence[float],
+        duration: float,
+        calibration: Any,
+    ) -> List[NeuralState]:
+        """Decode real MNE recording windows into `NeuralState` using frozen UBM embeddings + a personal probe."""
+        embeddings = self.embed_recording_windows(recording, starts=starts, duration=duration)
+        states: List[NeuralState] = []
+        prev_emb: Optional[List[float]] = None
+
+        for idx, (start_s, emb) in enumerate(zip(starts, embeddings)):
+            if prev_emb is None:
+                pred_err = 0.0
+            else:
+                sq = sum((a - b) ** 2 for a, b in zip(emb, prev_emb))
+                pred_err = math.sqrt(sq / max(1, len(emb)))
+            prev_emb = emb
+
+            attn = calibration.predict("ATTENTION", emb)
+            load = calibration.predict("LOAD", emb)
+            ern = calibration.predict("ERN", emb)
+            converged = _sigmoid(1.2 - 2.5 * pred_err)
+            surprise = min(1.0, pred_err * 2.0)
+
+            semantic = {
+                "ATTENTION": attn if attn is not None else 0.5,
+                "LOAD": load if load is not None else 0.5,
+                "ERN": ern if ern is not None else 0.1,
+                "CONVERGED": round(converged, 4),
+                "SURPRISE": round(surprise, 4),
+                "FATIGUE": round(min(1.0, (load or 0.3) * 0.6), 4),
+            }
+            tok = NeuralToken(
+                channel_id=0,
+                coords_3d=(0.0, 0.0, 0.0),
+                t_start_s=float(start_s),
+                t_end_s=float(start_s + duration),
+                embedding=emb[:8],
+            )
+            states.append(
+                NeuralState(
+                    time_ms=round(float(start_s) * 1000.0, 1),
+                    tokens=[tok],
+                    region_firing_rate={"all": 25.0, "cortex": 25.0, "readout": 25.0},
+                    region_synchrony={"all": converged, "cortex": converged, "readout": converged},
+                    region_gamma={"all": semantic["ATTENTION"], "cortex": semantic["ATTENTION"]},
+                    region_theta={"all": semantic["ERN"], "cortex": semantic["ERN"]},
+                    region_entropy={"all": 0.5, "cortex": 0.5},
+                    semantic_states=semantic,
+                    prediction_error=pred_err,
+                    dopamine=0.0,
+                    energy_nj_total=0.0,
+                )
+            )
+        return states
+
+
+def pool_ubm_embeddings(raw_tokens: Any) -> List[List[float]]:
+    """Mean-pool Universal Brain token tensors of shape `(B, N_tokens, D)` -> `List[List[float]]` of shape `(B, D)`.
+
+    Accepts PyTorch tensors, NumPy arrays, or plain nested Python sequences (zero hard deps).
+    """
+    data = raw_tokens
+    if hasattr(data, "detach"):
+        data = data.detach()
+    if hasattr(data, "cpu"):
+        data = data.cpu()
+    if hasattr(data, "tolist"):
+        data = data.tolist()
+
+    if not isinstance(data, list) or not data:
+        raise ValueError("Expected non-empty Universal Brain token sequence")
+
+    # Handle 2D (N_tokens, D) by wrapping into batch of 1
+    if isinstance(data[0], list) and data[0] and isinstance(data[0][0], (int, float)):
+        data = [data]
+    # Handle 1D (D,) by wrapping into (1, 1, D)
+    elif isinstance(data[0], (int, float)):
+        data = [[data]]
+
+    pooled_batch: List[List[float]] = []
+    for window_tokens in data:
+        if not window_tokens:
+            raise ValueError("Encountered empty token sequence in Universal Brain output")
+        dim = len(window_tokens[0])
+        n_tok = len(window_tokens)
+        pooled = [
+            sum(float(tok[d]) for tok in window_tokens) / n_tok
+            for d in range(dim)
+        ]
+        pooled_batch.append(pooled)
+    return pooled_batch

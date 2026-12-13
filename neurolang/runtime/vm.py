@@ -68,6 +68,7 @@ class NeuroVM:
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
         source: Optional[Any] = None,
         calibration: Optional[Any] = None,
+        ubm_adapter: Optional[Any] = None,
     ) -> None:
         self.program = program
         self.on_event = on_event
@@ -100,10 +101,25 @@ class NeuroVM:
         for reg in program.regions:
             self.source.register_region(reg.name, reg.channels)
 
+        active_ubm = ubm_adapter
+        if (
+            active_ubm is None
+            and calibration is not None
+            and getattr(calibration, "encoder_type", "dsp") == "ubm"
+        ):
+            from neurolang.encoder.spatiotemporal import UniversalBrainAdapter
+
+            active_ubm = UniversalBrainAdapter(
+                checkpoint=getattr(calibration, "encoder_checkpoint", None)
+                or "facebook/universal-brain-tiny",
+                device_modality=getattr(calibration, "device_modality", "eeg"),
+            )
+
         self.encoder = SpatiotemporalNeuralEncoder(
             window_ms=window_ms,
             dt_ms=self.dt_ms,
             calibration=calibration,
+            ubm_adapter=active_ubm,
         )
         self._step_count: int = 0
         self._external_spikes: int = 0
@@ -131,6 +147,7 @@ class NeuroVM:
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
         signal_source: Optional[Any] = None,
         calibration: Optional[Any] = None,
+        ubm_adapter: Optional[Any] = None,
     ) -> "NeuroVM":
         return cls(
             parse_source(source),
@@ -138,6 +155,7 @@ class NeuroVM:
             on_event=on_event,
             source=signal_source,
             calibration=calibration,
+            ubm_adapter=ubm_adapter,
         )
 
     def _eval_expr(

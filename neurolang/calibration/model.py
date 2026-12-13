@@ -117,6 +117,9 @@ class PersonalCalibration:
     feature_std: List[float]
     probes: Dict[str, LinearProbe] = field(default_factory=dict)
     ern_latency_ms: float = 180.0
+    encoder_type: str = "dsp"  # "dsp" (built-in 11D) or "ubm" (Meta Universal Brain embeddings)
+    encoder_checkpoint: Optional[str] = None
+    device_modality: str = "eeg"
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def normalize(self, features: Sequence[float]) -> List[float]:
@@ -140,6 +143,9 @@ class PersonalCalibration:
             "version": 1,
             "subject_id": self.subject_id,
             "source_name": self.source_name,
+            "encoder_type": self.encoder_type,
+            "encoder_checkpoint": self.encoder_checkpoint,
+            "device_modality": self.device_modality,
             "ern_latency_ms": self.ern_latency_ms,
             "feature_mean": [round(x, 6) for x in self.feature_mean],
             "feature_std": [round(x, 6) for x in self.feature_std],
@@ -160,6 +166,9 @@ class PersonalCalibration:
             feature_std=[float(x) for x in data["feature_std"]],
             probes=probes,
             ern_latency_ms=float(data.get("ern_latency_ms", 180.0)),
+            encoder_type=str(data.get("encoder_type", "dsp")),
+            encoder_checkpoint=data.get("encoder_checkpoint"),
+            device_modality=str(data.get("device_modality", "eeg")),
             metadata=dict(data.get("metadata", {})),
         )
 

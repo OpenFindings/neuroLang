@@ -192,6 +192,24 @@ def main(argv: list[str] | None = None) -> int:
     cal_p.add_argument("--subject", type=str, default="me", help="Subject identifier")
     cal_p.add_argument("--output", type=Path, default=Path("calibration_profile.json"), help="Output JSON path")
     cal_p.add_argument("--quick", action="store_true", help="Run fast ~1s dry-run preset (no real-time sleeps)")
+    cal_p.add_argument(
+        "--encoder",
+        choices=("dsp", "ubm"),
+        default="dsp",
+        help="Feature extractor: built-in zero-dep DSP (dsp) or Meta Universal Brain Model (ubm)",
+    )
+    cal_p.add_argument(
+        "--ubm-checkpoint",
+        choices=("tiny", "base"),
+        default="tiny",
+        help="Meta Universal Brain checkpoint size when --encoder ubm (default: tiny)",
+    )
+    cal_p.add_argument(
+        "--modality",
+        choices=("eeg", "meg", "ieeg", "fmri", "fnirs"),
+        default="eeg",
+        help="Recording modality for Meta Universal Brain Model (default: eeg)",
+    )
     cal_p.add_argument("--seed", type=int, default=42, help="Random seed when using organoid/synthetic replay")
     _add_source_args(cal_p)
 
@@ -287,10 +305,23 @@ def main(argv: list[str] | None = None) -> int:
         if sig_src is None:
             sig_src = VirtualMEA(OrganoidChip(num_neurons=96, dt_ms=1.0, seed=args.seed), num_channels=16)
 
+        ubm_ckpt = f"facebook/universal-brain-{args.ubm_checkpoint}"
         cfg = (
-            CalibrationConfig.quick(subject_id=args.subject, source_name=args.source)
+            CalibrationConfig.quick(
+                subject_id=args.subject,
+                source_name=args.source,
+                encoder_type=args.encoder,
+                ubm_checkpoint=ubm_ckpt,
+                device_modality=args.modality,
+            )
             if args.quick
-            else CalibrationConfig(subject_id=args.subject, source_name=args.source)
+            else CalibrationConfig(
+                subject_id=args.subject,
+                source_name=args.source,
+                encoder_type=args.encoder,
+                ubm_checkpoint=ubm_ckpt,
+                device_modality=args.modality,
+            )
         )
         try:
             run_calibration_session(sig_src, cfg, output_path=args.output)
