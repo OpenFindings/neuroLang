@@ -67,9 +67,11 @@ class NeuroVM:
         seed: int = 42,
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
         source: Optional[Any] = None,
+        calibration: Optional[Any] = None,
     ) -> None:
         self.program = program
         self.on_event = on_event
+        self.calibration = calibration
 
         cfg = program.chip.settings if program.chip else {}
         self.chip_name = program.chip.name if program.chip else "default_organoid"
@@ -98,7 +100,11 @@ class NeuroVM:
         for reg in program.regions:
             self.source.register_region(reg.name, reg.channels)
 
-        self.encoder = SpatiotemporalNeuralEncoder(window_ms=window_ms, dt_ms=self.dt_ms)
+        self.encoder = SpatiotemporalNeuralEncoder(
+            window_ms=window_ms,
+            dt_ms=self.dt_ms,
+            calibration=calibration,
+        )
         self._step_count: int = 0
         self._external_spikes: int = 0
 
@@ -124,8 +130,15 @@ class NeuroVM:
         seed: int = 42,
         on_event: Optional[Callable[[EmittedEvent], None]] = None,
         signal_source: Optional[Any] = None,
+        calibration: Optional[Any] = None,
     ) -> "NeuroVM":
-        return cls(parse_source(source), seed=seed, on_event=on_event, source=signal_source)
+        return cls(
+            parse_source(source),
+            seed=seed,
+            on_event=on_event,
+            source=signal_source,
+            calibration=calibration,
+        )
 
     def _eval_expr(
         self,

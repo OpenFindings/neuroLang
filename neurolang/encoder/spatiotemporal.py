@@ -96,9 +96,15 @@ def _sigmoid(x: float) -> float:
 class SpatiotemporalNeuralEncoder:
     """Built-in real-time neural encoder translating MEA windows into Neuro-Primitives."""
 
-    def __init__(self, window_ms: float = 40.0, dt_ms: float = 1.0) -> None:
+    def __init__(
+        self,
+        window_ms: float = 40.0,
+        dt_ms: float = 1.0,
+        calibration: Any = None,
+    ) -> None:
         self.window_ms = window_ms
         self.dt_ms = dt_ms
+        self.calibration = calibration
         self.max_frames = max(8, int(round(window_ms / dt_ms)))
         self._buffer: Deque[MEAFrame] = deque(maxlen=self.max_frames)
         # Running exponential moving average of token embeddings to detect surprise / ERN
@@ -272,6 +278,13 @@ class SpatiotemporalNeuralEncoder:
             "SURPRISE": round(surprise, 4),
             "FATIGUE": round(min(1.0, fatigue * 2.5), 4),
         }
+
+        if self.calibration is not None:
+            feat_vec = pooled + [global_sync, cortex_sync, pred_err]
+            for prim in ("ATTENTION", "LOAD", "ERN"):
+                pred = self.calibration.predict(prim, feat_vec)
+                if pred is not None:
+                    semantic_states[prim] = pred
 
         return NeuralState(
             time_ms=window_frames[-1].time_ms,

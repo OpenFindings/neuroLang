@@ -192,6 +192,26 @@ python3 -m neurolang run examples/agent_copilot.nlang --source lsl --bridge olla
 
 ---
 
+## Personal Calibration & Timestamp-Aligned Local Chat Terminal
+
+To actually use your own brain for real-time local LLM steering (ERN pruning + cognitive load adaptation), `neurolang` includes two end-to-end tools:
+
+1. **10-Minute Personal Calibration (`neurolang/calibration/`)**: guides you through 3 blocks (Calm Baseline, Mental Math Cognitive Load, and Correct-vs-Wrong ERN Oddball trials) and trains zero-dependency L2-regularized personal linear probes (`ATTENTION`, `LOAD`, `ERN`) saved to JSON.
+2. **Timestamp-Aligned Local Chat Terminal (`neurolang/chat/`)**: synchronizes every streamed LLM token's wall-clock display timestamp with the background `NeuroVM` neural stream. When your brain fires an ERN (`AGENT_ROLLBACK`), the terminal looks back `ern_latency_ms` (default **180ms**) to pinpoint the **exact token you were reading**, aborts the stream mid-sentence, and automatically regenerates a corrected branch.
+
+```bash
+# 1. Run personal calibration (add --quick for a ~1s dry-run)
+python3 -m neurolang calibrate --source lsl --subject me --output my_brain.json
+
+# 2. Launch timestamp-aligned local chat with your calibration profile + Ollama
+python3 -m neurolang chat --source lsl --calibration my_brain.json --bridge ollama --model llama3.2:3b
+
+# Zero-hardware single-turn demo (shows mid-stream ERN token pinpointing & auto-regeneration)
+python3 -m neurolang chat --source replay --prompt "Solve 2 + 2 step by step." --simulate-ern-at-ms 260
+```
+
+---
+
 ## Roadmap & Contributions Welcome
 
 We welcome contributors from **NeuroAI, BCI hardware, compiler design, and AI Agents**!
